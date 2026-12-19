@@ -14,7 +14,7 @@ on:
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
     env:
       V: ${{ inputs.version || '2.14.1' }}
