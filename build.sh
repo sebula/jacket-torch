@@ -37,6 +37,8 @@ if [ ! -f "$W/toolkit/.done" ]; then
     [ "$d" = "$W/toolkit/nvidia/cu13/" ] && continue
     cp -R "$d/include/." "$W/toolkit/nvidia/cu13/include/"; cp -R "$d/lib/." "$W/toolkit/nvidia/cu13/lib/"
   done
+  # the SDK's nvcc reads the toolkit's version from here: nvidia-cuda-nvcc's version in toolkit.txt (13.5.79)
+  sed -n 's/^nvidia-cuda-nvcc==\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' "$HERE/toolkit.txt" > "$W/toolkit/nvidia/cu13/.jacket-cuda-version"
   touch "$W/toolkit/.done"
 fi
 export CUDA_PATH=$W/toolkit/nvidia/cu13
@@ -54,8 +56,8 @@ VENV=$W/venv-$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_i
 
 # 3. the SDK's view of the toolkit (Mac-findable libraries for PyTorch's CMake)
 echo "__global__ void k(){}" > "$W/view.cu"
-VIEW=$("$SDK/bin/nvcc" -v -c "$W/view.cu" -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p')
-[ -n "$VIEW" ] || { echo "the SDK's nvcc found no toolkit"; exit 1; }
+VIEW=$("$SDK/bin/nvcc" -v -c "$W/view.cu" -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p' || true)
+[ -n "$VIEW" ] || { echo "the SDK's nvcc found no toolkit:"; "$SDK/bin/nvcc" -c "$W/view.cu" -o /dev/null 2>&1 | grep -E "jacket-cc|nvcc" | head -5; exit 1; }
 
 # 4. build: everything through the SDK's nvcc; features not supported yet are off
 export CUDACXX=$VIEW/bin/nvcc CMAKE_CUDA_COMPILER=$VIEW/bin/nvcc CUDA_HOME=$VIEW
