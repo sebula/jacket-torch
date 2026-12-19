@@ -1,0 +1,53 @@
+# Builds a torch wheel on GitHub's Apple silicon Mac runner. Without Jacket on the runner the wheel carries PTX
+# only (the card's driver compiles it on first use). Started by hand, or by a push that changes this file.
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "PyTorch version (patches/<version> must exist)", default: "2.14.1" }
+      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "12.0" }
+      python: { description: "Python version", default: "3.13" }
+  push:
+    branches: [main]
+    paths: [".github/workflows/build.yml"]
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      V: ${{ inputs.version || '2.14.1' }}
+      ARCHS: ${{ inputs.archs || '12.0' }}
+      PY: ${{ inputs.python || '3.13' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: getjacketapp/sdk, path: sdk }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PY }}" }
+      - name: Runner
+        run: |
+          echo "cores $(sysctl -n hw.ncpu), memory $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"; df -h /
+      - name: Free disk (Xcode versions not in use, Android SDK)
+        run: |
+          cur=$(xcode-select -p | sed 's|/Contents/Developer||')
+          for x in /Applications/Xcode*.app; do [ "$x" = "$cur" ] || sudo rm -rf "$x"; done
+          sudo rm -rf "$HOME/Library/Android" /usr/local/share/android-sdk || true
+          df -h /
+      - name: Tools
+        run: brew install llvm ninja
+      - name: Build
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          MAX_JOBS: 3
+          WORK: ${{ runner.temp }}/work
+        run: |
+          (while sleep 600; do echo "== $(date +%H:%M) $(df -h / | tail -1 | awk '{print $4}') free"; done) &
+          start=$(date +%s)
+          ./build.sh "$V"
+          echo "build took $(( ($(date +%s) - start) / 60 )) minutes"; df -h /
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }

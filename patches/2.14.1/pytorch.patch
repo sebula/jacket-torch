@@ -1,0 +1,13 @@
+diff --git a/aten/src/ATen/cuda/detail/CUDAHooks.cpp b/aten/src/ATen/cuda/detail/CUDAHooks.cpp
+index ad7c73a..7434ddf 100644
+--- a/aten/src/ATen/cuda/detail/CUDAHooks.cpp
++++ b/aten/src/ATen/cuda/detail/CUDAHooks.cpp
+@@ -206,7 +206,7 @@ bool CUDAHooks::hasROCM() const {
+ static std::pair<std::unique_ptr<at::DynamicLibrary>, at::cuda::NVRTC*> load_nvrtc() {
+   return std::make_pair(nullptr, at::cuda::load_nvrtc());
+ }
+-#elif !defined(USE_ROCM)
++#elif !defined(USE_ROCM) && !defined(__APPLE__)  // macOS: libcaffe2_nvrtc, linked to the driver and NVRTC, below
+ static std::pair<std::unique_ptr<at::DynamicLibrary>, at::cuda::NVRTC*> load_nvrtc() {
+   return std::make_pair(nullptr, &at::cuda::detail::lazyNVRTC);
+ }
