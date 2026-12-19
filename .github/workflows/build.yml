@@ -36,7 +36,9 @@ jobs:
           sudo rm -rf "$HOME/Library/Android" /usr/local/share/android-sdk || true
           df -h /
       - name: Tools
-        run: brew install llvm ninja
+        run: |
+          brew install llvm ninja
+          python -m pip install -q -U pip
       - name: Build
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk

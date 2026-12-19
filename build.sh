@@ -28,7 +28,7 @@ mkdir -p "$W"
 # 1. NVIDIA's toolkit: Linux arm64 wheels from PyPI, unpacked (each holds nvidia/cu13/{include,lib})
 if [ ! -f "$W/toolkit/.done" ]; then
   rm -rf "$W/toolkit" "$W/toolkit-dl"; mkdir -p "$W/toolkit-dl"
-  "$PY" -m pip download -q --no-deps --only-binary=:all: --platform manylinux_2_28_aarch64 \
+  "$PY" -m pip download -q --no-deps --only-binary=:all: --platform manylinux_2_28_aarch64 --platform manylinux_2_17_aarch64 --platform manylinux2014_aarch64 \
     --python-version 3.12 -r "$HERE/toolkit.txt" -d "$W/toolkit-dl"
   for f in "$W"/toolkit-dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$W/toolkit"; done
   for d in "$W"/toolkit/nvidia/*/; do   # cuDNN and cuSPARSELt come in folders of their own: one toolkit
