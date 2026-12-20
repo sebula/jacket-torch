@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version (patches/<version> must exist)", default: "2.14.1" }
-      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "12.0" }
+      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
       python: { description: "Python version", default: "3.13" }
   push:
     branches: [main]
@@ -19,7 +19,7 @@ on:
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
-  ARCHS: ${{ inputs.archs || '12.0' }}
+  ARCHS: ${{ inputs.archs || '8.6;8.9;12.0' }}
   PY: ${{ inputs.python || '3.13' }}
 
 jobs:
