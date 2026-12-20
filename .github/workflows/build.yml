@@ -1,5 +1,10 @@
-# Builds a torch wheel on GitHub's Apple silicon Mac runner. Without Jacket on the runner the wheel carries PTX
-# only (the card's driver compiles it on first use). Started by hand, or by a push that changes the build.
+# Builds a torch wheel with the card's machine code, on GitHub's runners only. GitHub's Mac runners can't run
+# lxrun (no Hypervisor.framework), which the SDK's nvcc uses to turn PTX into machine code, so:
+#   1. mac-ptx:     the build, saving every PTX (the SDK's JACKET_PTX_EXPORT); its wheel has PTX only
+#   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
+#   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
+#                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
+# Started by hand, or by a push that changes the build.
 name: build
 
 on:
@@ -12,44 +17,96 @@ on:
     branches: [main]
     paths: [".github/workflows/build.yml", "build.sh", "toolkit.txt", "patches/**"]
 
+env:
+  V: ${{ inputs.version || '2.14.1' }}
+  ARCHS: ${{ inputs.archs || '12.0' }}
+  PY: ${{ inputs.python || '3.13' }}
+
 jobs:
-  mac:
+  mac-ptx:
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
-    env:
-      V: ${{ inputs.version || '2.14.1' }}
-      ARCHS: ${{ inputs.archs || '12.0' }}
-      PY: ${{ inputs.python || '3.13' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
+      - &sdk
+        uses: actions/checkout@v4
         with: { repository: getjacketapp/sdk, path: sdk }
-      - uses: actions/setup-python@v5
+      - &python
+        uses: actions/setup-python@v5
         with: { python-version: "${{ env.PY }}" }
-      - name: Runner
-        run: |
-          echo "cores $(sysctl -n hw.ncpu), memory $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"; df -h /
-      - name: Free disk (Xcode versions not in use, Android SDK)
+      - &freedisk
+        name: Free disk (Xcode versions not in use, Android SDK)
         run: |
           cur=$(xcode-select -p | sed 's|/Contents/Developer||')
           for x in /Applications/Xcode*.app; do [ "$x" = "$cur" ] || sudo rm -rf "$x"; done
           sudo rm -rf "$HOME/Library/Android" /usr/local/share/android-sdk || true
           df -h /
-      - name: Tools
+      - &tools
+        name: Tools
         run: |
           brew install llvm ninja
           python -m pip install -q -U pip
-      - name: Build
+      - name: Build (PTX saved)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
           PYTHON: python
           MAX_JOBS: 3
           WORK: ${{ runner.temp }}/work
+          JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx
         run: |
           (while sleep 600; do echo "== $(date +%H:%M) $(df -h / | tail -1 | awk '{print $4}') free"; done) &
           start=$(date +%s)
           ./build.sh "$V"
-          echo "build took $(( ($(date +%s) - start) / 60 )) minutes"; df -h /
+          echo "build took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
       - uses: actions/upload-artifact@v4
-        if: success()
+        with: { name: ptx, path: "${{ runner.temp }}/ptx", retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: "torch-${{ env.V }}-py${{ env.PY }}-ptx-only", path: "${{ runner.temp }}/work/dist/*.whl", retention-days: 7 }
+
+  linux-cubin:
+    needs: mac-ptx
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - uses: actions/download-artifact@v4
+        with: { name: ptx, path: "${{ runner.temp }}/ptx" }
+      - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as build.sh)
+        run: |
+          python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
+          for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
+      - name: Machine code
+        env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
+        run: bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
+      - uses: actions/upload-artifact@v4
+        with: { name: cubin, path: "${{ runner.temp }}/cubin", retention-days: 3 }
+
+  mac:
+    needs: linux-cubin
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - *freedisk
+      - *tools
+      - uses: actions/download-artifact@v4
+        with: { name: cubin, path: "${{ runner.temp }}/cubin" }
+      - name: Build (machine code from the store)
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          MAX_JOBS: 3
+          WORK: ${{ runner.temp }}/work
+          JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
+          JACKET_CUBIN_REQUIRE: 1
+        run: |
+          start=$(date +%s)
+          ./build.sh "$V"
+          echo "build took $(( ($(date +%s) - start) / 60 )) minutes"
+      - uses: actions/upload-artifact@v4
         with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }
