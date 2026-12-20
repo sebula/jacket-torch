@@ -1,0 +1,134 @@
+# bitsandbytes with its CUDA library for the Mac (bnb.sh): the versions in bnb.txt and, each day, the newest on
+# PyPI, each built once (release bitsandbytes-v<version>, which the pip index lists). The same three steps as
+# torch: the Mac build saving PTX, NVIDIA's nvJitLink on Linux arm64, the Mac build again with that machine code.
+name: bitsandbytes
+
+on:
+  push:
+    branches: [main]
+    paths: ["bnb.sh", "bnb.txt", ".github/workflows/bnb.yml"]
+  schedule:
+    - cron: "41 5 * * *"
+
+concurrency: { group: bitsandbytes, cancel-in-progress: false }
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { list: "${{ steps.p.outputs.list }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          newest=$(curl -fsSL https://pypi.org/pypi/bitsandbytes/json | jq -r .info.version)
+          all=""
+          for v in $(sed 's/#.*//' bnb.txt | awk 'NF == 1') $newest; do
+            case " $all " in *" $v "*) continue ;; esac
+            gh release view "bitsandbytes-v$v" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | grep -q '\.whl$' || all="$all $v"
+          done
+          list=$(jq -cn '$ARGS.positional' --args $all)
+          echo "$list"; echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  mac-ptx:
+    needs: plan
+    if: needs.plan.outputs.list != '[]'
+    strategy: &matrix
+      fail-fast: false
+      matrix: { v: "${{ fromJSON(needs.plan.outputs.list) }}" }
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - &sdk
+        uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - &python
+        uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - &tools
+        name: Tools
+        run: |
+          brew install llvm ninja
+          python -m pip install -q -U pip
+      - name: Build (PTX saved)
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          WORK: ${{ runner.temp }}/work
+          JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx
+        run: |
+          mkdir -p "$JACKET_PTX_EXPORT"
+          ./bnb.sh "${{ matrix.v }}"
+          echo "$(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
+      - uses: actions/upload-artifact@v4
+        with: { name: "bnb-ptx-${{ matrix.v }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
+
+  linux-cubin:
+    needs: [plan, mac-ptx]
+    strategy: *matrix
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - uses: actions/download-artifact@v4
+        with: { name: "bnb-ptx-${{ matrix.v }}", path: "${{ runner.temp }}/ptx" }
+      - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as bnb.sh)
+        run: |
+          python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
+          for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
+      - name: Machine code
+        env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
+        run: bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
+      - uses: actions/upload-artifact@v4
+        with: { name: "bnb-cubin-${{ matrix.v }}", path: "${{ runner.temp }}/cubin", retention-days: 3 }
+
+  mac:
+    needs: [plan, linux-cubin]
+    strategy: *matrix
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - *tools
+      - uses: actions/download-artifact@v4
+        with: { name: "bnb-cubin-${{ matrix.v }}", path: "${{ runner.temp }}/cubin" }
+      - name: Build (machine code from the store)
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          WORK: ${{ runner.temp }}/work
+          JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
+          JACKET_CUBIN_REQUIRE: 1
+        run: |
+          ./bnb.sh "${{ matrix.v }}"
+          cd "$RUNNER_TEMP/work/dist"
+          python -m zipfile -e bitsandbytes-*.whl "$RUNNER_TEMP/check"
+          bad=$(find "$RUNNER_TEMP/check" -name '*.dylib' | xargs otool -L | grep -v ':$' |
+            grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/)' || true)
+          [ -z "$bad" ] || { echo "paths of the build machine:"; echo "$bad"; exit 1; }
+          find "$RUNNER_TEMP/check" -name '*.dylib' | xargs otool -l | grep -A2 LC_RPATH | grep path || true
+      - uses: actions/upload-artifact@v4
+        with: { name: "bitsandbytes-${{ matrix.v }}", path: "${{ runner.temp }}/work/dist/*.whl" }
+
+  release:
+    needs: [plan, mac]
+    strategy: *matrix
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "bitsandbytes-${{ matrix.v }}", path: dist }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}", V: "${{ matrix.v }}" }
+        run: |
+          tag="bitsandbytes-v$V"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "bitsandbytes $V" --latest=false \
+              --notes "bitsandbytes $V for Apple silicon Macs with an NVIDIA card: its own Mac wheel with its CUDA library added (built from its source). Install through the index: https://sebula.github.io/jacket-pip/simple/"
+          gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber

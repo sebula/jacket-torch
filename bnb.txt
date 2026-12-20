@@ -1,0 +1,3 @@
+# bitsandbytes versions to build (bnb.yml also adds the newest on PyPI each day); one per line
+0.50.2
+0.51.0
