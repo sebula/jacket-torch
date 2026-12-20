@@ -54,6 +54,7 @@ if [ ! -d "$SRC" ]; then
     https://github.com/pytorch/pytorch "$SRC"
   git -C "$SRC" apply "$PATCHES/pytorch.patch"
   [ -f "$PATCHES/cutlass.patch" ] && git -C "$SRC/third_party/cutlass" apply "$PATCHES/cutlass.patch"
+  "$PY" -I "$HERE/patches/both_gpus.py" "$SRC"   # CUDA and MPS in one build (every version)
 fi
 VENV=$W/venv-$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')
 [ -d "$VENV" ] || { "$PY" -m venv "$VENV"; "$VENV/bin/pip" install -q -r "$SRC/requirements-build.txt"; }
