@@ -1,7 +1,8 @@
 # torch for Macs with an NVIDIA card
 
 Builds of PyTorch for Apple silicon Macs with an NVIDIA eGPU: CUDA runs here, through
-[Jacket](https://getjacket.app). Later also torchvision, torchaudio and triton, released with matching versions.
+[Jacket](https://getjacket.app). Also torchvision, for each of our torch releases (its own operations for CUDA next
+to the Mac's: `vision.sh`, releases `vision-v<version>-py<python>`); torchaudio and triton later.
 
 ## Install
 
@@ -26,6 +27,9 @@ explicit = true
 ```
 
 Needs Jacket with its CUDA libraries installed.
+
+torchvision the same way (`torchvision==0.29.2` gives `0.29.2+cu135`). From 0.29 one build works with every later
+torch (torch's stable ABI); before that each works with its one torch version, as PyTorch's own.
 
 ## What's in a build
 

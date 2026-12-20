@@ -1,0 +1,116 @@
+# torchvision for one torchvision and Python version, against one of our torch releases (vision.sh), in the same
+# three steps as torch (build.yml): the Mac build saving PTX, NVIDIA's nvJitLink on Linux arm64, the Mac build
+# again with that machine code; then a release, vision-v<torchvision>-py<python>, which the pip index lists.
+name: vision-build
+
+on:
+  workflow_call:
+    inputs:
+      vision: { type: string, required: true }
+      torch: { type: string, required: true }
+      python: { type: string, required: true }
+      pin: { type: string, default: "" }
+      archs: { type: string, default: "8.6;8.9;12.0" }
+
+env:
+  VV: ${{ inputs.vision }}
+  TV: ${{ inputs.torch }}
+  PY: ${{ inputs.python }}
+  PIN: ${{ inputs.pin }}
+  ARCHS: ${{ inputs.archs }}
+
+jobs:
+  mac-ptx:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - &sdk
+        uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - &python
+        uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PY }}" }
+      - &tools
+        name: Tools
+        run: |
+          brew install llvm ninja
+          python -m pip install -q -U pip
+      - name: Build (PTX saved)
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          WORK: ${{ runner.temp }}/work
+          JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx
+        run: |
+          mkdir -p "$JACKET_PTX_EXPORT"
+          ./vision.sh "$VV" "$TV" $PIN
+          echo "$(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
+      - uses: actions/upload-artifact@v4
+        with: { name: "vision-ptx-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
+
+  linux-cubin:
+    needs: mac-ptx
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - uses: actions/download-artifact@v4
+        with: { name: "vision-ptx-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx" }
+      - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as vision.sh)
+        run: |
+          python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
+          for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
+      - name: Machine code
+        env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
+        run: bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
+      - uses: actions/upload-artifact@v4
+        with: { name: "vision-cubin-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin", retention-days: 3 }
+
+  mac:
+    needs: linux-cubin
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - *sdk
+      - *python
+      - *tools
+      - uses: actions/download-artifact@v4
+        with: { name: "vision-cubin-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
+      - name: Build (machine code from the store)
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          WORK: ${{ runner.temp }}/work
+          JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
+          JACKET_CUBIN_REQUIRE: 1
+        run: |
+          ./vision.sh "$VV" "$TV" $PIN
+          cd "$RUNNER_TEMP/work/dist"
+          # nothing of the build machine in what ships: only system libraries, @rpath and @loader_path
+          python -m zipfile -e torchvision-*.whl "$RUNNER_TEMP/check"
+          bad=$(find "$RUNNER_TEMP/check" -name '*.so' -o -name '*.dylib' | xargs otool -L | grep -v ':$' |
+            grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/)' || true)
+          [ -z "$bad" ] || { echo "paths of the build machine:"; echo "$bad"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: "torchvision-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }
+
+  release:
+    needs: mac
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "torchvision-${{ env.VV }}-py${{ env.PY }}", path: dist }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="vision-v$VV-py${PY/./}"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "torchvision $VV (Python $PY)" --latest=false \
+              --notes "torchvision $VV built for Apple silicon Macs with an NVIDIA card (its operations for CUDA, MPS and CPU; GPU generations: $ARCHS), against our torch $TV. Install through the index: https://sebula.github.io/jacket-pip/simple/"
+          gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber

@@ -1,0 +1,114 @@
+#!/bin/bash
+# Build torchvision for Apple silicon Macs with an NVIDIA card: its own operations (NMS, RoI align, ...) for CUDA
+# next to the Mac's (MPS, CPU), against our torch of the same line, with the Jacket SDK's nvcc. torchvision's own
+# source at its tag; one change to its setup.py (below). Image reading and writing (JPEG, PNG, WebP) is taken as
+# built from torchvision's own Mac wheel on PyPI: the same code, with the libraries it bundles.
+#
+#   JACKET_SDK=~/src/sdk ./vision.sh 0.29.2 2.14.1 [exact]
+#
+# The second argument is our torch release to build against (v<torch>-py<python> of sebula/jacket-torch); "exact"
+# when that torchvision works with that torch only (before 0.29; from 0.29 it uses torch's stable ABI and works
+# with later ones too). Settings as build.sh's (JACKET_SDK, ARCHS, CUDA_TAG, WORK, MAX_JOBS, PYTHON).
+# Out: $WORK/dist/torchvision-<version>+<tag>-*.whl
+set -euo pipefail
+
+VV=${1:?usage: vision.sh <torchvision version> <torch version> [exact]}
+TV=${2:?usage: vision.sh <torchvision version> <torch version> [exact]}
+PIN=${3:-}
+HERE=$(cd "$(dirname "$0")" && pwd)
+SDK=${JACKET_SDK:?set JACKET_SDK to a checkout of github.com/sebula/jacket-sdk}
+W=${WORK:-$HERE/work}
+PY=${PYTHON:-python3}
+TAG=${CUDA_TAG:-cu135}
+REPO=${TORCH_REPO:-sebula/jacket-torch}
+mkdir -p "$W"
+PYV=$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')
+
+# 1. NVIDIA's toolkit: Linux arm64 wheels from PyPI, unpacked (as build.sh)
+if [ ! -f "$W/toolkit/.done" ]; then
+  rm -rf "$W/toolkit" "$W/toolkit-dl"; mkdir -p "$W/toolkit-dl"
+  PLATFORMS="--platform manylinux2014_aarch64"; for g in $(seq 17 28); do PLATFORMS="$PLATFORMS --platform manylinux_2_${g}_aarch64"; done
+  "$PY" -m pip download -q --no-deps --only-binary=:all: $PLATFORMS \
+    --python-version 3.12 -r "$HERE/toolkit.txt" -d "$W/toolkit-dl"
+  for f in "$W"/toolkit-dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$W/toolkit"; done
+  for d in "$W"/toolkit/nvidia/*/; do
+    [ "$d" = "$W/toolkit/nvidia/cu13/" ] && continue
+    cp -R "$d/include/." "$W/toolkit/nvidia/cu13/include/"; cp -R "$d/lib/." "$W/toolkit/nvidia/cu13/lib/"
+  done
+  sed -n 's/^nvidia-cuda-nvcc==\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' "$HERE/toolkit.txt" > "$W/toolkit/nvidia/cu13/.jacket-cuda-version"
+  touch "$W/toolkit/.done"
+fi
+export CUDA_PATH=$W/toolkit/nvidia/cu13
+
+# 2. torchvision's own Mac wheel from PyPI: its image library as built, and the macOS version it is built for
+mkdir -p "$W/pypi"
+ls "$W"/pypi/torchvision-"$VV"-*.whl >/dev/null 2>&1 ||
+  "$PY" -m pip download -q --no-deps --only-binary=:all: "torchvision==$VV" -d "$W/pypi"
+THEIRS=$(ls "$W"/pypi/torchvision-"$VV"-*.whl)
+export MACOSX_DEPLOYMENT_TARGET=$(basename "$THEIRS" | sed -n 's/.*macosx_\([0-9]*\)_\([0-9]*\)_arm64.*/\1.\2/p')
+: "${MACOSX_DEPLOYMENT_TARGET:?no macOS version in $THEIRS}"
+
+# 3. our torch, from its release, in an environment of its own; the forwarder beside its libraries, so it loads
+VENV=$W/vision-venv-$PYV
+if [ ! -d "$VENV" ]; then
+  "$PY" -m venv "$VENV"
+  mkdir -p "$W/torch-whl"
+  curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/v$TV-py$PYV" |
+    "$PY" -I -c "import json,sys; [print(a['browser_download_url']) for a in json.load(sys.stdin)['assets'] if a['name'].startswith('torch-') and a['name'].endswith('.whl')]" |
+    while read -r u; do curl -fsSL -o "$W/torch-whl/$(basename "$u" | sed 's/%2B/+/g')" "$u"; done
+  "$VENV/bin/pip" install -q "$W"/torch-whl/torch-*.whl setuptools wheel packaging numpy ninja
+fi
+TL=$("$VENV/bin/python" -I -c "import os, importlib.util as u; print(os.path.join(os.path.dirname(u.find_spec('torch').origin), 'lib'))")
+if [ ! -f "$SDK/lib/libjacket-forward.dylib" ]; then   # the SDK builds it at its first link
+  echo "int jacket_vision_none;" > "$W/none.c"; cc -c "$W/none.c" -o "$W/none.o"
+  bash "$SDK/forward/link.sh" "$W/none-fwd.o" '^cu' libcuda.so.1 "$W/none.o" >/dev/null 2>&1 || true
+fi
+ln -sfn "$SDK/lib/libjacket-forward.dylib" "$TL/libjacket-forward.dylib"
+"$VENV/bin/python" -c "import torch; print('torch', torch.__version__, 'CUDA', torch.version.cuda)"
+
+# 4. torchvision's source at its tag. Its setup.py leaves the Mac's GPU operations (ops/mps) out when it builds the
+#    CUDA ones; here both go in, as each registers for its own device.
+SRC=$W/vision-$VV
+if [ ! -d "$SRC" ]; then
+  git clone -q --depth 1 --branch "v$VV" https://github.com/pytorch/vision "$SRC"
+  "$PY" -I - "$SRC/setup.py" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = "        sources += cuda_sources\n"
+assert s.count(a) == 1 and "mps_sources" in s, "setup.py changed: look at how it picks ops/mps and ops/cuda"
+open(p, "w").write(s.replace(a, a + "        sources += mps_sources  # Jacket: the Mac's GPU too\n"))
+PYEOF
+fi
+
+# 5. build: GPU code through the SDK's nvcc, the rest and the link through its launcher (stubs for NVIDIA's
+#    libraries, as in the torch build)
+echo "__global__ void k(){}" > "$W/view.cu"
+VIEW=$("$SDK/bin/nvcc" -v -c "$W/view.cu" -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p' || true)
+[ -n "$VIEW" ] || { echo "the SDK's nvcc found no toolkit"; exit 1; }
+CLANG=$(xcrun -f clang); CLANGXX=$(xcrun -f clang++)
+export CUDA_HOME=$VIEW
+export CC="$SDK/bin/jacket-cc $CLANG" CXX="$SDK/bin/jacket-cc $CLANGXX"
+export LDSHARED="$SDK/bin/jacket-cc $CLANGXX -bundle -undefined dynamic_lookup"
+export LDCXXSHARED=$LDSHARED
+export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.6;8.9;12.0}
+export FORCE_CUDA=1 FORCE_MPS=1 TORCHVISION_USE_PNG=0 TORCHVISION_USE_JPEG=0 TORCHVISION_USE_WEBP=0 \
+  TORCHVISION_USE_NVJPEG=0 TORCHVISION_USE_FFMPEG=0 TORCHVISION_USE_VIDEO_CODEC=0
+export BUILD_VERSION=$VV+$TAG
+[ "$PIN" = exact ] && export PYTORCH_VERSION=$TV
+export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
+export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
+rm -rf "$W/vision-out"; mkdir -p "$W/vision-out"
+(cd "$SRC" && rm -rf build && "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/vision-out")
+
+# 6. the image library and what it bundles, from torchvision's own wheel, in place of ours (built without them)
+rm -rf "$W/ours" "$W/theirs"; mkdir -p "$W/ours" "$W/theirs" "$W/dist"
+"$VENV/bin/python" -m wheel unpack -d "$W/ours" "$W"/vision-out/torchvision-*.whl >/dev/null
+"$VENV/bin/python" -m wheel unpack -d "$W/theirs" "$THEIRS" >/dev/null
+O=$(ls -d "$W"/ours/torchvision-*/torchvision); T=$(ls -d "$W"/theirs/torchvision-*/torchvision)
+rm -f "$O"/image*.so
+cp -p "$T"/image*.so "$O/"
+[ -d "$T/.dylibs" ] && { rm -rf "$O/.dylibs"; cp -Rp "$T/.dylibs" "$O/.dylibs"; }
+ls "$O"/*.so
+rm -f "$W"/dist/torchvision-*.whl
+"$VENV/bin/python" -m wheel pack -d "$W/dist" "$(dirname "$O")" >/dev/null
+ls -la "$W/dist"
