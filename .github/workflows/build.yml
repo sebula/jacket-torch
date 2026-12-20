@@ -111,3 +111,21 @@ jobs:
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes"
       - uses: actions/upload-artifact@v4
         with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }
+
+  release:
+    # the wheel with machine code, as a release of this repository: the pip index (sebula/jacket-pip) lists every
+    # release's wheels within the hour
+    needs: mac
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: dist }
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="v$V-py${PY/./}"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "torch $V (Python $PY)" \
+              --notes "PyTorch $V built for Apple silicon Macs with an NVIDIA card (GPU generations: $ARCHS). Install through the index: https://sebula.github.io/jacket-pip/simple/"
+          gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
