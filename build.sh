@@ -68,7 +68,7 @@ export CMAKE_ARGS="-DCUDA_TOOLKIT_ROOT_DIR=$VIEW \
   -DCUSPARSELT_INCLUDE_PATH=$VIEW/include -DCUSPARSELT_LIBRARY_PATH=$VIEW/lib/libcusparseLt.dylib"
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.0;8.6;8.9;9.0;10.0;12.0}
 # as PyTorch's own CUDA 13 wheels, less what needs several cards or Linux servers (NCCL, NVSHMEM, cuFile) and
-# cuDSS (not in PyTorch's CUDA 13 wheels either)
+# cuDSS (not in PyTorch's CUDA 13 wheels either). MPS stays on, so the Apple GPU works next to the card.
 export USE_CUDA=1 USE_FLASH_ATTENTION=1 USE_MEM_EFF_ATTENTION=1 USE_CUDNN=1 USE_CUSPARSELT=1 USE_KINETO=1 \
   USE_CUDSS=0 USE_NCCL=0 USE_DISTRIBUTED=0 USE_CUFILE=0 \
   USE_FBGEMM_GENAI=0 USE_MPS=1 USE_XPU=0 USE_ROCM=0 BUILD_TEST=0
