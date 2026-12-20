@@ -1,0 +1,15 @@
+diff --git a/include/cutlass/gemm/kernel/tile_scheduler_params.h b/include/cutlass/gemm/kernel/tile_scheduler_params.h
+index 50bc939..81e8c25 100644
+--- a/include/cutlass/gemm/kernel/tile_scheduler_params.h
++++ b/include/cutlass/gemm/kernel/tile_scheduler_params.h
+@@ -1449,8 +1449,8 @@ struct PersistentTileSchedulerSm90StreamKParams {
+     bool bypass_sm90_occupancy_calculation=false) {
+ 
+     #if !defined(__CUDACC_RTC__)
+-      uint64_t barrier_workspace_size = 0;
+-      uint64_t reduction_workspace_size = 0;
++      size_t barrier_workspace_size = 0;     // size_t: the type the call takes (uint64_t differs on macOS)
++      size_t reduction_workspace_size = 0;
+ 
+       get_workspace_component_sizes(
+         problem_blocks,

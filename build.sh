@@ -21,8 +21,12 @@ SDK=${JACKET_SDK:?set JACKET_SDK to a checkout of github.com/sebula/jacket-sdk}
 W=${WORK:-$HERE/work}
 PY=${PYTHON:-python3}
 TAG=${CUDA_TAG:-cu135}
-PATCHES=$HERE/patches/$V
-[ -d "$PATCHES" ] || { echo "no patches for $V (patches/$V)"; exit 1; }
+# patches/<version>: the set for that version and later ones up to the next set; versions older than every set take
+# the oldest (2.14.1's applies to 2.12.1 and 2.13.0, 2.15.0's is for 2.15, 2.16.0's for 2.16 and later)
+PATCHES=$HERE/patches/$( (ls "$HERE/patches"; echo "$V") | sort -V | awk -v v="$V" '$0 == v { print p; exit } { p = $0 }')
+[ "$PATCHES" != "$HERE/patches/" ] && [ -d "$PATCHES" ] || PATCHES=$HERE/patches/$(ls "$HERE/patches" | sort -V | head -1)
+[ -d "$HERE/patches/$V" ] && PATCHES=$HERE/patches/$V
+echo "patches: $PATCHES"
 mkdir -p "$W"
 
 # 1. NVIDIA's toolkit: Linux arm64 wheels from PyPI, unpacked (each holds nvidia/cu13/{include,lib})

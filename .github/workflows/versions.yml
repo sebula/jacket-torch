@@ -1,0 +1,42 @@
+# Builds every torch and Python version in versions.txt that has no release yet, plus PyTorch's newest version for
+# Python 3.12 and 3.13 (checked weekly on PyPI), each through build.yml. Two at a time: each holds a Mac runner for
+# hours, and GitHub's free plan runs only a few at once.
+name: versions
+
+on:
+  push:
+    branches: [main]
+    paths: ["versions.txt", ".github/workflows/versions.yml", ".github/workflows/build.yml", "build.sh", "toolkit.txt", "patches/**"]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { list: "${{ steps.p.outputs.list }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - id: p
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          newest=$(curl -fsSL https://pypi.org/pypi/torch/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          { sed 's/#.*//' versions.txt; echo "$newest 3.13"; echo "$newest 3.12"; } | awk 'NF == 2 && !seen[$1" "$2]++' > want
+          list="["
+          while read -r v py; do
+            if gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$v $py: released"; continue; fi
+            echo "$v $py: to build"; list="$list{\"version\":\"$v\",\"python\":\"$py\"},"
+          done < want
+          echo "list=${list%,}]" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.list != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: { include: "${{ fromJSON(needs.plan.outputs.list) }}" }
+    permissions: { contents: write }
+    uses: ./.github/workflows/build.yml
+    with: { version: "${{ matrix.version }}", python: "${{ matrix.python }}" }
+    secrets: inherit

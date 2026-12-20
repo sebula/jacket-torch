@@ -4,18 +4,20 @@
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
-# Started by hand, or by a push that changes the build. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
+# Started by versions.yml for each version it lists, or by hand. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
 name: build
 
 on:
+  workflow_call:   # from versions.yml, once per torch and Python version
+    inputs:
+      version: { type: string, required: true }
+      python: { type: string, required: true }
+      archs: { type: string, default: "8.6;8.9;12.0" }
   workflow_dispatch:
     inputs:
-      version: { description: "PyTorch version (patches/<version> must exist)", default: "2.14.1" }
+      version: { description: "PyTorch version", default: "2.14.1" }
       archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
       python: { description: "Python version", default: "3.13" }
-  push:
-    branches: [main]
-    paths: [".github/workflows/build.yml", "build.sh", "toolkit.txt", "patches/**"]
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
@@ -61,7 +63,7 @@ jobs:
           ./build.sh "$V"
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
       - uses: actions/upload-artifact@v4
-        with: { name: ptx, path: "${{ runner.temp }}/ptx", retention-days: 3 }
+        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
       - uses: actions/upload-artifact@v4
         with: { name: "torch-${{ env.V }}-py${{ env.PY }}-ptx-only", path: "${{ runner.temp }}/work/dist/*.whl", retention-days: 7 }
 
@@ -74,7 +76,7 @@ jobs:
       - *sdk
       - *python
       - uses: actions/download-artifact@v4
-        with: { name: ptx, path: "${{ runner.temp }}/ptx" }
+        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx" }
       - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as build.sh)
         run: |
           python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
@@ -83,7 +85,7 @@ jobs:
         env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
         run: bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
       - uses: actions/upload-artifact@v4
-        with: { name: cubin, path: "${{ runner.temp }}/cubin", retention-days: 3 }
+        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin", retention-days: 3 }
 
   mac:
     needs: linux-cubin
@@ -96,7 +98,7 @@ jobs:
       - *freedisk
       - *tools
       - uses: actions/download-artifact@v4
-        with: { name: cubin, path: "${{ runner.temp }}/cubin" }
+        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
       - name: Build (machine code from the store)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk

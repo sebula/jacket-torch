@@ -1,0 +1,28 @@
+diff --git a/aten/src/ATen/cuda/detail/CUDAHooks.cpp b/aten/src/ATen/cuda/detail/CUDAHooks.cpp
+index 3c723bd..55ac4d2 100644
+--- a/aten/src/ATen/cuda/detail/CUDAHooks.cpp
++++ b/aten/src/ATen/cuda/detail/CUDAHooks.cpp
+@@ -206,7 +206,7 @@ bool CUDAHooks::hasROCM() const {
+ static std::pair<std::unique_ptr<at::DynamicLibrary>, at::cuda::NVRTC*> load_nvrtc() {
+   return std::make_pair(nullptr, at::cuda::load_nvrtc());
+ }
+-#elif !defined(USE_ROCM)
++#elif !defined(USE_ROCM) && !defined(__APPLE__)  // macOS: libcaffe2_nvrtc, linked to the driver and NVRTC, below
+ static std::pair<std::unique_ptr<at::DynamicLibrary>, at::cuda::NVRTC*> load_nvrtc() {
+   return std::make_pair(nullptr, &at::cuda::detail::lazyNVRTC);
+ }
+diff --git a/aten/src/ATen/native/cuda/linalg/LinAlgBlas3Kernels.cu b/aten/src/ATen/native/cuda/linalg/LinAlgBlas3Kernels.cu
+index 7df344c..42c96eb 100644
+--- a/aten/src/ATen/native/cuda/linalg/LinAlgBlas3Kernels.cu
++++ b/aten/src/ATen/native/cuda/linalg/LinAlgBlas3Kernels.cu
+@@ -652,7 +652,9 @@ batched_panel_colserial_fused_kernel(
+   constexpr int NWARPS = BS / 32;
+   __shared__ real_t sdata[NWARPS];
+   __shared__ int sidx[NWARPS];
+-  __shared__ scalar_t sdiag;
++  // raw storage: like nvcc, run no constructor for a __shared__ variable (clang rejects one with initializers)
++  __shared__ alignas(scalar_t) unsigned char sdiag_storage[sizeof(scalar_t)];
++  scalar_t& sdiag = *reinterpret_cast<scalar_t*>(sdiag_storage);
+ 
+   int batch = blockIdx.z;
+   auto* A = dA + batch * matrix_stride;
