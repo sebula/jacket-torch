@@ -8,7 +8,7 @@ Builds of PyTorch for Apple silicon Macs with an NVIDIA eGPU: CUDA runs here, th
 Add our index to your project; everything else is the usual PyTorch:
 
 ```text
---extra-index-url https://getjacketapp.github.io/pip/simple/
+--extra-index-url https://sebula.github.io/jacket-pip/simple/
 torch==2.15.0
 ```
 
@@ -21,7 +21,7 @@ torch = { index = "mac-nvidia", marker = "sys_platform == 'darwin'" }
 
 [[tool.uv.index]]
 name = "mac-nvidia"
-url = "https://getjacketapp.github.io/pip/simple/"
+url = "https://sebula.github.io/jacket-pip/simple/"
 explicit = true
 ```
 
@@ -29,7 +29,7 @@ Needs Jacket with its CUDA libraries installed.
 
 ## What's in a build
 
-PyTorch's own source at the release tag, built with the [Jacket SDK](https://github.com/getjacketapp/sdk)'s nvcc,
+PyTorch's own source at the release tag, built with the [Jacket SDK](https://github.com/sebula/jacket-sdk)'s nvcc,
 plus small patches where clang or macOS differ (`patches/<version>/`):
 
 - `pytorch.patch`: macOS loads PyTorch's NVRTC helper library (not Linux's `libcuda.so.1`); one `__shared__`

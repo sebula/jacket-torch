@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build torch for Apple silicon Macs with an NVIDIA card, with the Jacket SDK's nvcc (github.com/getjacketapp/sdk).
+# Build torch for Apple silicon Macs with an NVIDIA card, with the Jacket SDK's nvcc (github.com/sebula/jacket-sdk).
 #
 #   JACKET_SDK=~/src/sdk ./build.sh 2.15.0
 #
@@ -17,7 +17,7 @@ set -euo pipefail
 
 V=${1:?usage: build.sh <pytorch version, e.g. 2.15.0>}
 HERE=$(cd "$(dirname "$0")" && pwd)
-SDK=${JACKET_SDK:?set JACKET_SDK to a checkout of github.com/getjacketapp/sdk}
+SDK=${JACKET_SDK:?set JACKET_SDK to a checkout of github.com/sebula/jacket-sdk}
 W=${WORK:-$HERE/work}
 PY=${PYTHON:-python3}
 TAG=${CUDA_TAG:-cu135}
