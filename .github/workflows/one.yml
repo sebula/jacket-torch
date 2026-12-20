@@ -1,0 +1,27 @@
+# Builds one torch and Python pair now: the one in one.txt's last line, when a push changes that file. For a pair
+# that must not wait for versions.yml's list (or failed there and is fixed), without starting the whole list again.
+name: one
+
+on:
+  push:
+    branches: [main]
+    paths: ["one.txt"]
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs: { version: "${{ steps.p.outputs.version }}", python: "${{ steps.p.outputs.python }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - id: p
+        run: |
+          read -r v py < <(sed 's/#.*//' one.txt | awk 'NF == 2' | tail -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "python=$py" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pick
+    if: needs.pick.outputs.version != ''
+    permissions: { contents: write }
+    uses: ./.github/workflows/build.yml
+    with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}" }
+    secrets: inherit
