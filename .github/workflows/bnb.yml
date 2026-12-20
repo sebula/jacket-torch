@@ -6,7 +6,7 @@ name: bitsandbytes
 on:
   push:
     branches: [main]
-    paths: ["bnb.sh", "bnb.txt", ".github/workflows/bnb.yml"]
+    paths: ["bnb.sh", "bnb.txt", ".github/workflows/bnb.yml", "patches/host_minmax.h"]
   schedule:
     - cron: "41 5 * * *"
 

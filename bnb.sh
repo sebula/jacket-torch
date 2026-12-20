@@ -63,6 +63,7 @@ B=$W/bnb-build-$V
 rm -rf "$B" "$SRC"/bitsandbytes/libbitsandbytes_cuda*
 cmake -S "$SRC" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMPUTE_BACKEND=cuda \
   -DCMAKE_CUDA_COMPILER="$SDK/bin/nvcc" -DCOMPUTE_CAPABILITY="$ARCHS" \
+  -DCMAKE_CUDA_FLAGS="-include $HERE/patches/host_minmax.h" \
   -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path
 JACKET_CC_SDK_RPATH=0 cmake --build "$B" -j "${MAX_JOBS:-$(sysctl -n hw.ncpu)}"
 LIB=$(ls "$SRC"/bitsandbytes/libbitsandbytes_cuda*.dylib)
