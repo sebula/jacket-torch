@@ -70,6 +70,12 @@ export CMAKE_ARGS="-DCUDA_TOOLKIT_ROOT_DIR=$VIEW \
   -DCMAKE_C_LINKER_LAUNCHER=$SDK/bin/jacket-cc -DCMAKE_CXX_LINKER_LAUNCHER=$SDK/bin/jacket-cc \
   -DCUDNN_INCLUDE_PATH=$VIEW/include -DCUDNN_LIBRARY_PATH=$VIEW/lib/libcudnn.dylib \
   -DCUSPARSELT_INCLUDE_PATH=$VIEW/include -DCUSPARSELT_LIBRARY_PATH=$VIEW/lib/libcusparseLt.dylib"
+# PyTorch before 2.14 (setup.py's own CMake call) does not read CMAKE_ARGS: the same through what it does read,
+# the environment (CMAKE_* variables are forwarded; FindCUDA, FindCUDNN and FindCUSPARSELT read these themselves)
+export CUDA_TOOLKIT_ROOT=$VIEW CUDA_BIN_PATH=$VIEW CUDNN_ROOT=$VIEW CUDNN_INCLUDE_DIR=$VIEW/include \
+  CUDNN_LIBRARY=$VIEW/lib/libcudnn.dylib CUSPARSELT_ROOT_DIR=$VIEW CUSPARSELT_INCLUDE_DIR=$VIEW/include \
+  CMAKE_C_COMPILER_LAUNCHER=$SDK/bin/jacket-cc CMAKE_CXX_COMPILER_LAUNCHER=$SDK/bin/jacket-cc \
+  CMAKE_C_LINKER_LAUNCHER=$SDK/bin/jacket-cc CMAKE_CXX_LINKER_LAUNCHER=$SDK/bin/jacket-cc
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.0;8.6;8.9;9.0;10.0;12.0}
 # as PyTorch's own CUDA 13 wheels, less what needs several cards or Linux servers (NCCL, NVSHMEM, cuFile) and
 # cuDSS (not in PyTorch's CUDA 13 wheels either). MPS stays on, so the Apple GPU works next to the card.
