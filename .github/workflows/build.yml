@@ -4,7 +4,7 @@
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
-# Started by hand, or by a push that changes the build.
+# Started by hand, or by a push that changes the build. The private SDK comes in with a read-only deploy key.
 name: build
 
 on:
