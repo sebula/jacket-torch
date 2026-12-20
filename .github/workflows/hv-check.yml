@@ -8,7 +8,7 @@ on:
 jobs:
   check:
     strategy:
-      matrix: { os: [macos-26, macos-15, macos-26-xlarge] }
+      matrix: { os: [macos-26, macos-15] }   # free runners only
       fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
