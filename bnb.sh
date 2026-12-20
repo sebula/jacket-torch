@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build bitsandbytes for Apple silicon Macs with an NVIDIA card: its CUDA library (libbitsandbytes_cuda<nn>.dylib,
 # the one it loads when torch has CUDA), from its own source at its tag with the Jacket SDK's nvcc, put into
-# bitsandbytes' own Mac wheel from PyPI (which has only the CPU library). One change to its CMakeLists.txt: the
-# line that refuses CUDA on macOS. Needs no torch to build; one wheel for every Python.
+# bitsandbytes' own Mac wheel from PyPI (which has only the CPU library). Two changes to its CMakeLists.txt: the
+# line that refuses CUDA on macOS, and separable compilation off (no -rdc in the SDK's nvcc yet). Needs no torch to build; one wheel for every Python.
 #
 #   JACKET_SDK=~/src/sdk ./bnb.sh 0.50.2
 #
@@ -50,7 +50,11 @@ import re, sys
 p = sys.argv[1]; s = open(p).read()
 a = re.compile(r'if\(\$\{COMPUTE_BACKEND\} STREQUAL "cuda"\)\n    if\(APPLE\)\n        message\(FATAL_ERROR "CUDA is not supported on macOS" \)\n    endif\(\)\n')
 assert len(a.findall(s)) == 1, "CMakeLists.txt changed: look at how it refuses CUDA on macOS"
-open(p, "w").write(a.sub('if(${COMPUTE_BACKEND} STREQUAL "cuda")\n', s))
+s = a.sub('if(${COMPUTE_BACKEND} STREQUAL "cuda")\n', s)
+# device code linked across files (-rdc): the SDK's nvcc has none yet; each file's kernels are its own here
+b = "CUDA_SEPARABLE_COMPILATION ON"
+assert s.count(b) == 1, "CMakeLists.txt changed: look at CUDA_SEPARABLE_COMPILATION"
+open(p, "w").write(s.replace(b, "CUDA_SEPARABLE_COMPILATION OFF"))
 PYEOF
 fi
 
