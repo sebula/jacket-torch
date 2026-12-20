@@ -1,0 +1,28 @@
+# Does GitHub's Mac runner have Hypervisor.framework (what lxrun needs to make machine code at build time)?
+name: hv-check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/hv-check.yml"]
+jobs:
+  check:
+    strategy:
+      matrix: { os: [macos-26, macos-15, macos-26-xlarge] }
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Hardware and hypervisor
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu || true
+          echo "kern.hv_support=$(sysctl -n kern.hv_support 2>/dev/null || echo missing)"
+          echo "kern.hv_vmm_present=$(sysctl -n kern.hv_vmm_present 2>/dev/null || echo missing)"
+      - name: Create a VM with Hypervisor.framework
+        run: |
+          cat > hv.c <<'C'
+          #include <Hypervisor/Hypervisor.h>
+          #include <stdio.h>
+          int main(void) { hv_return_t r = hv_vm_create(NULL); printf("hv_vm_create: %d (%s)\n", r, r == HV_SUCCESS ? "works" : "fails"); return r != HV_SUCCESS; }
+          C
+          printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>' > e.plist
+          cc hv.c -o hv -framework Hypervisor && codesign -s - --entitlements e.plist -f hv && ./hv
