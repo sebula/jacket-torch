@@ -85,8 +85,13 @@ VIEW=$("$SDK/bin/nvcc" -v -c "$W/view.cu" -o /dev/null 2>&1 | sed -n 's/^#\$ TOP
 [ -n "$VIEW" ] || { echo "the SDK's nvcc found no toolkit"; exit 1; }
 CLANG=$(xcrun -f clang); CLANGXX=$(xcrun -f clang++)
 export CUDA_HOME=$VIEW
-export CC="$SDK/bin/jacket-cc $CLANG" CXX="$SDK/bin/jacket-cc $CLANGXX"
-export LDSHARED="$SDK/bin/jacket-cc $CLANGXX -bundle -undefined dynamic_lookup"
+# one word each: torch's extension builder quotes CC/CXX whole ("jacket-cc clang++: No such file")
+mkdir -p "$W/cc"
+printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$SDK/bin/jacket-cc" "$CLANG" > "$W/cc/cc"
+printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$SDK/bin/jacket-cc" "$CLANGXX" > "$W/cc/c++"
+chmod +x "$W/cc/cc" "$W/cc/c++"
+export CC="$W/cc/cc" CXX="$W/cc/c++"
+export LDSHARED="$W/cc/c++ -bundle -undefined dynamic_lookup"
 export LDCXXSHARED=$LDSHARED
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.6;8.9;12.0}
 export FORCE_CUDA=1 FORCE_MPS=1 TORCHVISION_USE_PNG=0 TORCHVISION_USE_JPEG=0 TORCHVISION_USE_WEBP=0 \
