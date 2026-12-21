@@ -39,6 +39,7 @@ jobs:
           python -m pip install -q -U pip
       - name: Build (PTX saved)
         env:
+          GH_TOKEN: ${{ github.token }}
           JACKET_SDK: ${{ github.workspace }}/sdk
           PYTHON: python
           WORK: ${{ runner.temp }}/work
@@ -83,6 +84,7 @@ jobs:
         with: { name: "vision-cubin-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
       - name: Build (machine code from the store)
         env:
+          GH_TOKEN: ${{ github.token }}
           JACKET_SDK: ${{ github.workspace }}/sdk
           PYTHON: python
           WORK: ${{ runner.temp }}/work

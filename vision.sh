@@ -53,9 +53,7 @@ VENV=$W/vision-venv-$PYV
 if [ ! -d "$VENV" ]; then
   "$PY" -m venv "$VENV"
   mkdir -p "$W/torch-whl"
-  curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/v$TV-py$PYV" |
-    "$PY" -I -c "import json,sys; [print(a['browser_download_url']) for a in json.load(sys.stdin)['assets'] if a['name'].startswith('torch-') and a['name'].endswith('.whl')]" |
-    while read -r u; do curl -fsSL -o "$W/torch-whl/$(basename "$u" | sed 's/%2B/+/g')" "$u"; done
+  gh release download "v$TV-py$PYV" -R "$REPO" -p 'torch-*.whl' -D "$W/torch-whl"   # needs GH_TOKEN: the repo is private
   "$VENV/bin/pip" install -q "$W"/torch-whl/torch-*.whl setuptools wheel packaging numpy ninja
 fi
 TL=$("$VENV/bin/python" -I -c "import os, importlib.util as u; print(os.path.join(os.path.dirname(u.find_spec('torch').origin), 'lib'))")
