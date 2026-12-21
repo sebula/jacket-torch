@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-# PyTorch 2.12 lines nvcc lets pass and clang doesn't; PyTorch fixed each in 2.13 the same way. Each fix does
-# nothing where the line is already right.
+# Lines nvcc lets pass and clang doesn't, in PyTorch and the libraries it brings. Each fix does nothing where the
+# line is already right.
+# PyTorch 2.12 (PyTorch fixed each in 2.13 the same way):
 # - kernel_backward.h: a member template of a dependent type called without "template".
 # - kernel_forward.h: a dependent type name without "typename" (MM1::LayoutB, twice).
 # - PhiloxUtils.cuh: uses std::tuple (UnpackRaw.cuh) without including <tuple> (2.12.1 run 50734482686).
+# flash-attention, 2.12's (fixed there in 2.13's):
+# - flash_bwd_kernel.h: a dependent type name without "typename" (2.12.1, run 50885066792).
+# CUTLASS, every version so far, in code compiled for generation 10.0 only:
+# - sm100_gemm_array_tma_warpspecialized.hpp: member templates called without "template", twice; the same calls
+#   elsewhere in the file have it (2.16.0's GroupMM.cu, run 50885066792).
 import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 mea = root / "aten/src/ATen/native/transformers/cuda/mem_eff_attention"
@@ -19,3 +25,8 @@ fix(mea / "kernel_backward.h", "MatmulQK::Mma::prologue<", "MatmulQK::Mma::templ
 fix(mea / "kernel_forward.h", "Params{MM1::LayoutB(", "Params{typename MM1::LayoutB(", 2)
 fix(root / "aten/src/ATen/cuda/PhiloxUtils.cuh", "#include <ATen/cuda/PhiloxCudaState.h>\n",
     "#include <ATen/cuda/PhiloxCudaState.h>\n#include <tuple>\n", 1, done="#include <tuple>")
+fix(root / "third_party/flash-attention/csrc/flash_attn/src/flash_bwd_kernel.h",
+    "convert_layout_acc_Aregs<Kernel_traits::TiledMmaSdP>", "convert_layout_acc_Aregs<typename Kernel_traits::TiledMmaSdP>", 1)
+sm100 = root / "third_party/cutlass/include/cutlass/gemm/kernel/sm100_gemm_array_tma_warpspecialized.hpp"
+for f in ("load_init", "tensormaps_init"):
+    fix(sm100, f"= collective_mainloop.{f}<", f"= collective_mainloop.template {f}<", 1)
