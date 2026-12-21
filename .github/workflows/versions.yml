@@ -3,7 +3,7 @@
 # runner it needs (each pair takes three for hours, and GitHub's plan runs only a few at once). Every hour a run
 # looks for the next; one at a time (concurrency), so a run started while one builds waits and then looks again.
 # A pair whose build failed is passed over until the next commit (a fix): each failed run of this commit skips
-# one more pair. A pair one.yml is building (the last line of one.txt, its run not finished) is left to it.
+# one more pair (a job that failed; cancelled ones don't count). A pair one.yml is building (the last line of one.txt, its run not finished) is left to it.
 name: versions
 
 on:
@@ -35,7 +35,11 @@ jobs:
             one=$(sed 's/#.*//' one.txt | awk 'NF >= 2 { p = $1" "$2 } END { print p }')
           fi
           # failed runs of this workflow at this commit: as many pairs passed over
-          skip=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/versions.yml/runs?head_sha=$GITHUB_SHA&status=failure&per_page=100" -q '.total_count')
+          # (a run with a job that failed: one whose job was only cancelled, e.g. never got a Mac runner, doesn't count)
+          skip=0
+          for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/versions.yml/runs?head_sha=$GITHUB_SHA&status=failure&per_page=100" -q '.workflow_runs[].id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/jobs?per_page=100" -q '.jobs[].conclusion' | grep -qx failure && skip=$((skip + 1))
+          done
           echo "one.yml is building: ${one:-nothing}; failed runs at this commit: $skip"
           pick=""
           while read -r v py; do
