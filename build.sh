@@ -15,6 +15,9 @@
 #                  the wheel carries PTX only and the card's driver compiles it on first use
 #   JACKET_CHECK   1: a quick check instead of the build: the patches, CMake's configure and the files in
 #                  check.txt only (the ones that have broken before); no wheel
+#   JACKET_PTX_ONLY
+#                  1: only the CUDA files (with JACKET_PTX_EXPORT: their GPU code, for build.yml's PTX jobs), none of
+#                  the plain C++ (about a quarter of the build, which only the last job needs); no wheel
 set -euo pipefail
 
 V=${1:?usage: build.sh <pytorch version, e.g. 2.15.0>}
@@ -95,7 +98,7 @@ export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
 export PYTORCH_BUILD_VERSION=$V+$TAG PYTORCH_BUILD_NUMBER=1
 cd "$SRC"
-if [ -n "${JACKET_CHECK:-}" ]; then
+if [ -n "${JACKET_CHECK:-}${JACKET_PTX_ONLY:-}" ]; then
   # PyTorch's own build until CMake has configured it and ninja starts (build/.ninja_log), then only the check
   # files, with what they need generated first (ninja's order). setup.py (to 2.13) and scikit-build-core (2.14 on)
   # both build in build/.
@@ -109,7 +112,18 @@ if [ -n "${JACKET_CHECK:-}" ]; then
   echo "configured"
   trap 'echo "check: stopped at line $LINENO: $BASH_COMMAND"' ERR   # no silent stop
   NINJA=$VENV/bin/ninja; [ -x "$NINJA" ] || NINJA=ninja   # the one PyTorch's build used
-  "$NINJA" -C build -t targets all | sed -n 's/^\(.*\.o\): .*/\1/p' > "$W/targets"
+  "$NINJA" -C build -t targets all > "$W/targets.all"
+  if [ -n "${JACKET_PTX_ONLY:-}" ]; then
+    # every CUDA object (CMake's rule for them is CUDA_COMPILER__<target>_<config>), with what they need first
+    sed -n 's/^\(.*\.o\): CUDA_COMPILER.*/\1/p' "$W/targets.all" > "$W/cuda-objs"
+    echo "GPU code only: $(wc -l < "$W/cuda-objs") CUDA files"
+    [ -s "$W/cuda-objs" ] || { echo "no CUDA file in this build"; exit 1; }
+    start=$(date +%s)
+    xargs "$NINJA" -C build -j "$MAX_JOBS" < "$W/cuda-objs"
+    echo "GPU code: $(wc -l < "$W/cuda-objs") CUDA files in $(( ($(date +%s) - start) / 60 )) minutes"
+    exit 0
+  fi
+  sed -n 's/^\(.*\.o\): .*/\1/p' "$W/targets.all" > "$W/targets"
   : > "$W/check-files"
   sed 's/#.*//' "$HERE/check.txt" | awk 'NF' | while read -r l; do
     case "$l" in
@@ -125,7 +139,7 @@ if [ -n "${JACKET_CHECK:-}" ]; then
   done
   [ ${#objs[@]} -gt 0 ] || { echo "no check file is in this build"; exit 1; }
   start=$(date +%s)
-  "$NINJA" -C build -k 0 "${objs[@]}"
+  "$NINJA" -C build -j "$MAX_JOBS" -k 0 "${objs[@]}"
   echo "check: ${#objs[@]} files compiled in $(( ($(date +%s) - start) / 60 )) minutes"
   exit 0
 fi

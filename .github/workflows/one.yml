@@ -26,7 +26,7 @@ jobs:
   build:
     needs: pick
     if: needs.pick.outputs.version != ''
-    permissions: { contents: write, actions: read }
+    permissions: { contents: write, actions: write }   # build.yml's jobs ask for it (its release starts vision.yml)
     uses: ./.github/workflows/build.yml
     with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}", reuse_run: "${{ needs.pick.outputs.reuse }}" }
     secrets: inherit

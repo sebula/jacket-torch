@@ -10,7 +10,7 @@ on:
       torch: { type: string, required: true }
       python: { type: string, required: true }
       pin: { type: string, default: "" }
-      archs: { type: string, default: "8.6;8.9;12.0" }
+      archs: { type: string, default: "8.0;8.6;8.9;9.0;10.0;12.0" }   # all the SDK supports, as torch
 
 env:
   VV: ${{ inputs.vision }}
@@ -22,7 +22,7 @@ env:
 jobs:
   mac-ptx:
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -74,7 +74,7 @@ jobs:
   mac:
     needs: linux-cubin
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - *checkout
       - *sdk

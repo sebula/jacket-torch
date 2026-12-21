@@ -1,6 +1,7 @@
 # Builds a torch wheel with the card's machine code, on GitHub's runners only. GitHub's Mac runners can't run
 # lxrun (no Hypervisor.framework), which the SDK's nvcc uses to turn PTX into machine code, so:
-#   1. mac-ptx:     the build, saving every PTX (the SDK's JACKET_PTX_EXPORT); its wheel has PTX only
+#   1. mac-ptx:     the CUDA files only (build.sh's JACKET_PTX_ONLY), saving every PTX (the SDK's
+#                   JACKET_PTX_EXPORT); two card generations per job, three jobs side by side
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
@@ -16,19 +17,19 @@ on:
     inputs:
       version: { type: string, required: true }
       python: { type: string, required: true }
-      archs: { type: string, default: "8.6;8.9;12.0" }
+      archs: { type: string, default: "8.0;8.6;8.9;9.0;10.0;12.0" }   # all the SDK supports, as build.sh
       reuse_run: { type: string, default: "" }
       check_only: { type: boolean, default: false }   # the check job alone (check.yml)
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version", default: "2.14.1" }
-      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
+      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.0;8.6;8.9;9.0;10.0;12.0" }
       python: { description: "Python version", default: "3.13" }
       reuse_run: { description: "Run whose GPU code and machine code to take (only the last two jobs run)", default: "" }
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
-  ARCHS: ${{ inputs.archs || '8.6;8.9;12.0' }}
+  ARCHS: ${{ inputs.archs || '8.0;8.6;8.9;9.0;10.0;12.0' }}
   PY: ${{ inputs.python || '3.13' }}
 
 jobs:
@@ -69,16 +70,18 @@ jobs:
   split:
     needs: check
     if: ${{ !inputs.check_only }}
-    # one GPU code job per card generation, side by side: all of them in one job is over GitHub's 6 h job limit
+    # the generations two by two ("80 86", "89 90", "100 120"), one GPU code job each, side by side: all of them in
+    # one job is over GitHub's 6 h job limit, one job each asks for more Mac runners than GitHub has to spare
     runs-on: ubuntu-latest
-    outputs: { archs: "${{ steps.a.outputs.archs }}" }
+    outputs: { groups: "${{ steps.a.outputs.groups }}" }
     steps:
       - id: a
-        run: echo "archs=$(echo "$ARCHS" | tr ';' '\n' | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "groups=$(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//' | jq -R '{archs: ., name: gsub(" "; "-")}' | jq -sc .)" >> "$GITHUB_OUTPUT"
 
   mac-ptx:
     needs: split
-    strategy: { matrix: { arch: "${{ fromJSON(needs.split.outputs.archs) }}" } }
+    strategy: { matrix: { include: "${{ fromJSON(needs.split.outputs.groups) }}" } }
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
     steps:
@@ -93,24 +96,26 @@ jobs:
           sudo rm -rf "$HOME/Library/Android" /usr/local/share/android-sdk || true
           df -h /
       - *tools
-      - name: Build (PTX saved)
+      - name: GPU code (the CUDA files, PTX saved)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
           PYTHON: python
           MAX_JOBS: 3
           WORK: ${{ runner.temp }}/work
+          JACKET_PTX_ONLY: 1
           JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx
+          JACKET_GPU_ARCHS: ${{ matrix.archs }}
         run: |
           (while sleep 600; do echo "== $(date +%H:%M) $(df -h / | tail -1 | awk '{print $4}') free"; done) &
           start=$(date +%s)
-          # every generation stays on the command lines (the same as the last job's), GPU code only for this one
-          JACKET_GPU_ARCHS=$(echo "${{ matrix.arch }}" | tr -d .) ./build.sh "$V"
+          # every generation stays on the command lines (the same as the last job's), GPU code only for these
+          ./build.sh "$V"
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
           mkdir -p "$RUNNER_TEMP/dev" && mv "$JACKET_PTX_EXPORT/dev" "$RUNNER_TEMP/dev/"
       - uses: actions/upload-artifact@v4
-        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}-${{ matrix.arch }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
+        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
       - uses: actions/upload-artifact@v4
-        with: { name: "dev-${{ env.V }}-py${{ env.PY }}-${{ matrix.arch }}", path: "${{ runner.temp }}/dev", retention-days: 3 }
+        with: { name: "dev-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}", path: "${{ runner.temp }}/dev", retention-days: 3 }
 
   linux-cubin:
     needs: mac-ptx
@@ -179,7 +184,7 @@ jobs:
     needs: mac
     if: ${{ !cancelled() && needs.mac.result == 'success' }}
     runs-on: ubuntu-latest
-    permissions: { contents: write }
+    permissions: { contents: write, actions: write }   # actions: start vision.yml for the new release
     steps:
       - uses: actions/download-artifact@v4
         with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: dist }
@@ -191,3 +196,5 @@ jobs:
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "torch $V (Python $PY)" \
               --notes "PyTorch $V built for Apple silicon Macs with an NVIDIA card (GPU generations: $ARCHS). Install through the index: https://sebula.github.io/jacket-pip/simple/"
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
+          # its torchvision now, not at the next hourly run (a release made with this token starts no workflow itself)
+          gh workflow run vision.yml -R "$GITHUB_REPOSITORY" || echo "vision.yml not started; its schedule will"

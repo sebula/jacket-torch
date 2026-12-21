@@ -6,7 +6,7 @@
 #
 #   JACKET_SDK=~/src/sdk ./bnb.sh 0.50.2
 #
-# Settings as build.sh's (JACKET_SDK, ARCHS as 86;89;120, CUDA_TAG, WORK, MAX_JOBS, PYTHON).
+# Settings as build.sh's (JACKET_SDK, ARCHS as 80;86;89;90;100;120, CUDA_TAG, WORK, MAX_JOBS, PYTHON).
 # Out: $WORK/dist/bitsandbytes-<version>+<tag>-py3-none-macosx_*_arm64.whl
 set -euo pipefail
 
@@ -16,7 +16,7 @@ SDK=${JACKET_SDK:?set JACKET_SDK to a checkout of github.com/sebula/jacket-sdk}
 W=${WORK:-$HERE/work}
 PY=${PYTHON:-python3}
 TAG=${CUDA_TAG:-cu135}
-ARCHS=${ARCHS:-86;89;120}
+ARCHS=${ARCHS:-80;86;89;90;100;120}   # all the SDK supports, as torch
 mkdir -p "$W"
 
 # 1. NVIDIA's toolkit: Linux arm64 wheels from PyPI, unpacked (as build.sh)

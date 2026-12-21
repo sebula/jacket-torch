@@ -20,9 +20,12 @@ jobs:
       - id: p
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          list="["
+          list="["; first=""
           while read -r v py; do
             gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && continue
+            # the first pair to build: versions.yml's run checks it as it starts (one Mac runner less)
+            [ -n "$first" ] || { first=$v; echo "$v: versions.yml checks it"; continue; }
+            [ "$v" = "$first" ] && continue
             case "$list" in *"\"$v\""*) continue ;; esac
             echo "$v (Python $py)"; list="$list{\"version\":\"$v\",\"python\":\"$py\"},"
           done < <(sed 's/#.*//' versions.txt | awk 'NF == 2')
@@ -35,7 +38,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix: { include: "${{ fromJSON(needs.plan.outputs.list) }}" }
-    permissions: { contents: write, actions: read }   # as build.yml's jobs ask, though only its check runs here
+    permissions: { contents: write, actions: write }   # build.yml's jobs ask for it (its release starts vision.yml), though only its check runs here
     uses: ./.github/workflows/build.yml
     with: { version: "${{ matrix.version }}", python: "${{ matrix.python }}", check_only: true }
     secrets: inherit

@@ -8,6 +8,7 @@ on:
     paths: ["vision.sh", "vision_plan.py", ".github/workflows/vision.yml", ".github/workflows/vision-build.yml"]
   schedule:
     - cron: "23 * * * *"
+  workflow_dispatch:   # build.yml's release starts it for each new torch release
 
 concurrency: { group: vision, cancel-in-progress: false }
 
