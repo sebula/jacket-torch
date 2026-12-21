@@ -55,7 +55,7 @@ if [ ! -d "$SRC" ]; then
   git -C "$SRC" apply "$PATCHES/pytorch.patch"
   [ -f "$PATCHES/cutlass.patch" ] && git -C "$SRC/third_party/cutlass" apply "$PATCHES/cutlass.patch"
   "$PY" -I "$HERE/patches/both_gpus.py" "$SRC"   # CUDA and MPS in one build (every version)
-  "$PY" -I "$HERE/patches/template_kw.py" "$SRC" # a missing "template" in 2.12 (clang is strict)
+  "$PY" -I "$HERE/patches/template_kw.py" "$SRC" # 2.12 lines clang rejects (fixed by PyTorch in 2.13)
 fi
 VENV=$W/venv-$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')
 [ -d "$VENV" ] || { "$PY" -m venv "$VENV"; "$VENV/bin/pip" install -q -r "$SRC/requirements-build.txt"; }
