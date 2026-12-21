@@ -1,0 +1,115 @@
+# Can the GPU code (PTX) of a build be compiled on Linux instead of on GitHub's few Mac runners? The machine code
+# store finds code by the PTX's own bytes (SHA-256 of the PTX and its options), so Linux's PTX must be the same,
+# byte for byte, as the Mac's. Test sources (ptxtest/): a plain kernel, kernels with the C++ library's types in their
+# names, CUTLASS's CuTe at PyTorch 2.16.0's commit; two generations. The Mac compiles them with the SDK's nvcc, as
+# a build does (its GPU command line, -v); Linux runs the same command line with the same LLVM release, against
+# Linux's own headers (libstdc++) and against LLVM's libc++. Only hashes and counts are printed, never the PTX.
+name: ptx-linux
+
+on:
+  push:
+    branches: [main]
+    paths: ["ptxtest/**", ".github/workflows/ptx-linux.yml"]
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: LLVM, NVIDIA's compiler headers (Linux arm64 wheels, as build.sh), CUTLASS at PyTorch 2.16.0's commit
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          brew install llvm
+          /opt/homebrew/opt/llvm/bin/clang++ --version | head -1 | sed -n 's/.*version \([0-9.]*\).*/\1/p' > llvm-version
+          echo "LLVM $(cat llvm-version)"
+          PLATFORMS="--platform manylinux2014_aarch64"; for g in $(seq 17 28); do PLATFORMS="$PLATFORMS --platform manylinux_2_${g}_aarch64"; done
+          grep -E '^nvidia-(cuda-nvcc|cuda-crt|cuda-runtime|cuda-cccl|nvvm)==' toolkit.txt > tk.txt
+          python -m pip download -q --no-deps --only-binary=:all: $PLATFORMS --python-version 3.12 -r tk.txt -d "$RUNNER_TEMP/dl"
+          for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
+          sed -n 's/^nvidia-cuda-nvcc==\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' toolkit.txt > "$RUNNER_TEMP/tk/nvidia/cu13/.jacket-cuda-version"
+          gh api repos/pytorch/pytorch/contents/third_party/cutlass?ref=v2.16.0 -q .sha > cutlass-sha
+          git init -q "$RUNNER_TEMP/cutlass" && git -C "$RUNNER_TEMP/cutlass" fetch -q --depth 1 https://github.com/NVIDIA/cutlass "$(cat cutlass-sha)" && git -C "$RUNNER_TEMP/cutlass" checkout -q FETCH_HEAD
+      - name: GPU code on the Mac
+        env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
+        run: |
+          mkdir -p out
+          python -I - <<'EOF'
+          import glob, hashlib, json, os, re, shlex, subprocess
+          ws, tmp = os.environ["GITHUB_WORKSPACE"], os.environ["RUNNER_TEMP"]
+          res = []
+          for src in sorted(glob.glob(f"{ws}/ptxtest/*.cu")):
+              for a in ("86", "120"):
+                  r = subprocess.run([f"{ws}/sdk/bin/nvcc", "-v", f"-arch=sm_{a}", f"-I{tmp}/cutlass/include", "-c", src, "-o", f"{tmp}/x.o"],
+                                     capture_output=True, text=True)
+                  if r.returncode: print(os.path.basename(src), a, "failed:"); print("\n".join(l for l in r.stderr.splitlines() if "error:" in l)); raise SystemExit(1)
+                  cmd = next(shlex.split(l[3:]) for l in r.stderr.splitlines() if l.startswith("#$ ") and "--cuda-device-only" in l)
+                  o = cmd.index("-o"); cmd = cmd[:o] + cmd[o + 2:]   # the output: given where it runs
+                  out = f"out/{os.path.basename(src)}.{a}.ptx"
+                  subprocess.run(cmd + ["-o", out], check=True)
+                  t = open(out).read(); t = re.sub(r"^\.weak \.func", ".func", t, flags=re.M); open(out, "w").write(t)
+                  res.append({"src": os.path.basename(src), "arch": a, "cmd": cmd, "sha": hashlib.sha256(t.encode()).hexdigest()})
+                  print(os.path.basename(src), a, res[-1]["sha"][:16])
+          json.dump({"ws": ws, "tmp": tmp, "sdk": f"{ws}/sdk", "llvm": "/opt/homebrew/opt/llvm/bin", "items": res}, open("out/mac.json", "w"), indent=1)
+          EOF
+          cp llvm-version cutlass-sha out/
+      - uses: actions/upload-artifact@v4
+        with: { name: ptx-mac, path: out, retention-days: 3 }
+
+  linux:
+    needs: mac
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - uses: actions/download-artifact@v4
+        with: { name: ptx-mac, path: mac }
+      - name: The same LLVM release, NVIDIA's compiler headers, CUTLASS
+        run: |
+          v=$(cat mac/llvm-version); echo "LLVM $v"
+          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-$v/LLVM-$v-Linux-ARM64.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP"/LLVM-$v-Linux-ARM64 "$RUNNER_TEMP/llvm"; "$RUNNER_TEMP/llvm/bin/clang++" --version | head -1
+          grep -E '^nvidia-(cuda-nvcc|cuda-crt|cuda-runtime|cuda-cccl|nvvm)==' toolkit.txt > tk.txt
+          python -m pip download -q --no-deps --only-binary=:all: -r tk.txt -d "$RUNNER_TEMP/dl"
+          for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
+          git init -q "$RUNNER_TEMP/cutlass" && git -C "$RUNNER_TEMP/cutlass" fetch -q --depth 1 https://github.com/NVIDIA/cutlass "$(cat mac/cutlass-sha)" && git -C "$RUNNER_TEMP/cutlass" checkout -q FETCH_HEAD
+      - name: The Mac's GPU command lines on Linux, PTX compared
+        run: |
+          python -I - <<'EOF'
+          import hashlib, json, os, re, subprocess
+          m = json.load(open("mac/mac.json"))
+          ws, tmp = os.environ["GITHUB_WORKSPACE"], os.environ["RUNNER_TEMP"]
+          paths = [(m["llvm"], f"{tmp}/llvm/bin"), (m["sdk"], f"{ws}/sdk"), (m["ws"], ws), (m["tmp"], tmp)]
+          def here(x):
+              for a, b in paths: x = x.replace(a, b)
+              return x
+          os.makedirs("lin", exist_ok=True)
+          same = {}
+          for variant, extra in (("libstdc++ (Linux's headers)", []), ("libc++ (LLVM's)", ["-stdlib=libc++"])):
+              print(f"== {variant}")
+              for it in m["items"]:
+                  cmd = [here(x) for x in it["cmd"]] + extra
+                  out = f"lin/{it['src']}.{it['arch']}.ptx"
+                  r = subprocess.run(cmd + ["-o", out], capture_output=True, text=True)
+                  if r.returncode:
+                      print(f"{it['src']} sm_{it['arch']}: failed:", *[l for l in r.stderr.splitlines() if "error:" in l][:3], sep="\n  "); continue
+                  t = re.sub(r"^\.weak \.func", ".func", open(out).read(), flags=re.M)
+                  mac = open(f"mac/{it['src']}.{it['arch']}.ptx").read()
+                  ok = hashlib.sha256(t.encode()).hexdigest() == it["sha"]
+                  same[(variant, it["src"], it["arch"])] = ok
+                  ents = lambda s: set(re.findall(r"\.entry (\S+?)\(", s))
+                  ml, ll = mac.splitlines(), t.splitlines()
+                  diff = sum(1 for a, b in zip(ml, ll) if a != b) + abs(len(ml) - len(ll))
+                  print(f"{it['src']} sm_{it['arch']}: {'SAME' if ok else 'differs'}"
+                        + ("" if ok else f" ({diff} of {len(ml)} lines; kernel names {'the same' if ents(mac) == ents(t) else 'differ: %d of %d' % (len(ents(mac) ^ ents(t)), len(ents(mac)))})"))
+          print(f"same PTX: {sum(same.values())} of {len(same)}")
+          EOF
