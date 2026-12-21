@@ -23,8 +23,10 @@ while IFS= read -r f; do
   [ $changed = 0 ] || { codesign -f -s - "$f" 2>/dev/null; n=$((n + 1)); }
 done < "$T/libs"
 echo "build machine's rpaths taken out of $n libraries"
-bad=$(tr '\n' '\0' < "$T/libs" | xargs -0 otool -L | grep -v ':$' |
-  grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/|/Library/Application Support/Jacket/)' || true)
+# (a library's own name, its LC_ID_DYLIB, is no dependency: delocate names bundled ones /DLC/<pkg>/.dylibs/...)
+bad=$(while IFS= read -r f; do id=$(otool -D "$f" | sed -n 2p)
+    otool -L "$f" | sed 1d | awk -v id="$id" '{ l = $0; sub(/^[ \t]+/, "", l); sub(/ \(compatibility.*$/, "", l); if (l != id) print }'
+  done < "$T/libs" | grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/|/Library/Application Support/Jacket/)' || true)
 left=$(tr '\n' '\0' < "$T/libs" | xargs -0 otool -l | grep -A2 'cmd LC_RPATH' | grep ' path ' |
   grep -v -E ' path (@|/Library/Application Support/Jacket/)' || true)
 [ -z "$bad$left" ] || { echo "paths of the build machine:"; echo "$bad"; echo "$left"; exit 1; }
