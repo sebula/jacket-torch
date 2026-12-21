@@ -107,16 +107,17 @@ if [ -n "${JACKET_CHECK:-}" ]; then
   kill -TERM -- -$pid 2>/dev/null || true; wait $pid || true
   [ -f build/build.ninja ] || { echo "CMake's configure failed:"; grep -A20 -E "CMake Error|error:" "$W/configure.log" | head -60; exit 1; }
   echo "configured"
+  trap 'echo "check: stopped at line $LINENO: $BASH_COMMAND"' ERR   # no silent stop
   NINJA=$VENV/bin/ninja; [ -x "$NINJA" ] || NINJA=ninja   # the one PyTorch's build used
   "$NINJA" -C build -t targets all | sed -n 's/^\(.*\.o\): .*/\1/p' > "$W/targets"
   : > "$W/check-files"
   sed 's/#.*//' "$HERE/check.txt" | awk 'NF' | while read -r l; do
     case "$l" in
-      includes:*) grep -rlF --include='*.cu' "#include <${l#includes:}>" aten/src | sort | head -1 ;;
-      *) ls -d $l 2>/dev/null | head -1 ;;
+      includes:*) { grep -rlF --include='*.cu' "#include <${l#includes:}>" aten/src || true; } | sort | sed -n 1p ;;
+      *) { ls -d $l 2>/dev/null || true; } | sed -n 1p ;;   # a line with no match in this version: nothing
     esac
   done >> "$W/check-files"
-  sed -nE 's#^[+]{3} b/(.*[.](cu|cpp))$#\1#p' "$PATCHES/pytorch.patch" >> "$W/check-files"
+  [ ! -f "$PATCHES/pytorch.patch" ] || sed -nE 's#^[+]{3} b/(.*[.](cu|cpp))$#\1#p' "$PATCHES/pytorch.patch" >> "$W/check-files"
   objs=()
   for f in $(awk 'NF && !seen[$0]++' "$W/check-files"); do
     o=$(grep -F "/$f.o" "$W/targets" | grep -E "(/__/|/)$f\.o\$" | head -1 || true)
