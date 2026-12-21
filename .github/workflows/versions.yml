@@ -1,14 +1,17 @@
-# Builds every torch and Python version in versions.txt that has no release yet, plus PyTorch's newest version for
-# Python 3.12 and 3.13 (checked weekly on PyPI), each through build.yml. Two at a time: each holds a Mac runner for
-# hours, and GitHub's free plan runs only a few at once.
+# Builds the torch and Python versions in versions.txt that have no release yet, plus PyTorch's newest version for
+# Python 3.12 and 3.13, through build.yml: one pair at a time, in the file's order, so the first one gets every Mac
+# runner it needs (each pair takes three for hours, and GitHub's plan runs only a few at once). Every hour a run
+# looks for the next; one at a time (concurrency), so a run started while one builds waits and then looks again.
+# A pair whose build failed is passed over until the next commit (a fix): each failed run of this commit skips
+# one more pair. A pair one.yml is building (the last line of one.txt, its run not finished) is left to it.
 name: versions
 
 on:
   push:
     branches: [main]
-    paths: ["versions.txt", ".github/workflows/versions.yml", ".github/workflows/build.yml", "build.sh", "toolkit.txt", "patches/**"]
+    paths: ["versions.txt", ".github/workflows/versions.yml", ".github/workflows/build.yml", "build.sh", "check.txt", "toolkit.txt", "patches/**"]
   schedule:
-    - cron: "41 4 * * 1"
+    - cron: "41 * * * *"
   workflow_dispatch:
 
 # one list at a time: every push to build.sh or patches/ started another run of the same list side by side
@@ -17,6 +20,7 @@ concurrency: { group: versions, cancel-in-progress: false }
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
     outputs: { list: "${{ steps.p.outputs.list }}" }
     steps:
       - uses: actions/checkout@v5
@@ -25,21 +29,30 @@ jobs:
         run: |
           newest=$(curl -fsSL https://pypi.org/pypi/torch/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
           { sed 's/#.*//' versions.txt; echo "$newest 3.13"; echo "$newest 3.12"; } | awk 'NF == 2 && !seen[$1" "$2]++' > want
-          list="["
+          # one.yml's pair while its run is going
+          one=""
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/one.yml/runs?per_page=1" -q '.workflow_runs[0].status')" != completed ]; then
+            one=$(sed 's/#.*//' one.txt | awk 'NF >= 2 { p = $1" "$2 } END { print p }')
+          fi
+          # failed runs of this workflow at this commit: as many pairs passed over
+          skip=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/versions.yml/runs?head_sha=$GITHUB_SHA&status=failure&per_page=100" -q '.total_count')
+          echo "one.yml is building: ${one:-nothing}; failed runs at this commit: $skip"
+          pick=""
           while read -r v py; do
             if gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$v $py: released"; continue; fi
-            echo "$v $py: to build"; list="$list{\"version\":\"$v\",\"python\":\"$py\"},"
+            if [ "$v $py" = "$one" ]; then echo "$v $py: one.yml builds it"; continue; fi
+            if [ "$skip" -gt 0 ]; then echo "$v $py: failed at this commit, passed over"; skip=$((skip - 1)); continue; fi
+            if [ -z "$pick" ]; then pick="$v $py"; echo "$v $py: to build now"; else echo "$v $py: waits"; fi
           done < want
-          echo "list=${list%,}]" >> "$GITHUB_OUTPUT"
+          if [ -n "$pick" ]; then set -- $pick; list="[{\"version\":\"$1\",\"python\":\"$2\"}]"; else list="[]"; fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
     if: needs.plan.outputs.list != '[]'
     strategy:
-      fail-fast: false
-      max-parallel: 2
       matrix: { include: "${{ fromJSON(needs.plan.outputs.list) }}" }
-    permissions: { contents: write }
+    permissions: { contents: write, actions: read }
     uses: ./.github/workflows/build.yml
     with: { version: "${{ matrix.version }}", python: "${{ matrix.python }}" }
     secrets: inherit

@@ -4,6 +4,10 @@
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
+# Before them, check: the patches, CMake's configure and the files that have broken before (check.txt) for one
+# generation, and clean_paths.sh on tiny wheels; a broken build stops there, in minutes, not hours in.
+# reuse_run: a run whose dev-* and cubin-* artifacts of this version are taken (kept 3 days): only mac and release
+# run, for a pair whose long jobs went through and whose last job failed on something else.
 # Started by versions.yml for each version it lists, or by hand. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
 name: build
 
@@ -13,11 +17,14 @@ on:
       version: { type: string, required: true }
       python: { type: string, required: true }
       archs: { type: string, default: "8.6;8.9;12.0" }
+      reuse_run: { type: string, default: "" }
+      check_only: { type: boolean, default: false }   # the check job alone (check.yml)
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version", default: "2.14.1" }
       archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
       python: { description: "Python version", default: "3.13" }
+      reuse_run: { description: "Run whose GPU code and machine code to take (only the last two jobs run)", default: "" }
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
@@ -25,7 +32,43 @@ env:
   PY: ${{ inputs.python || '3.13' }}
 
 jobs:
+  check:
+    if: inputs.reuse_run == ''
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+      - &sdk
+        uses: actions/checkout@v4
+        # the SDK is private: a read-only deploy key of sebula/jacket-sdk, in this repository's secrets
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - &python
+        uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PY }}" }
+      - &tools
+        name: Tools
+        run: |
+          brew install llvm ninja
+          python -m pip install -q -U pip
+      - name: clean_paths.sh on tiny wheels
+        run: bash test_clean_paths.sh python
+      - name: Patches, configure, the files that broke before (check.txt), one generation
+        env:
+          JACKET_SDK: ${{ github.workspace }}/sdk
+          PYTHON: python
+          MAX_JOBS: 3
+          WORK: ${{ runner.temp }}/work
+          JACKET_CHECK: 1
+          JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx   # JACKET_GPU_ARCHS is read with it only
+        run: |
+          start=$(date +%s)
+          JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr ';' '\n' | tail -1 | tr -d .) ./build.sh "$V"
+          echo "check took $(( ($(date +%s) - start) / 60 )) minutes"
+
   split:
+    needs: check
+    if: ${{ !inputs.check_only }}
     # one GPU code job per card generation, side by side: all of them in one job is over GitHub's 6 h job limit
     runs-on: ubuntu-latest
     outputs: { archs: "${{ steps.a.outputs.archs }}" }
@@ -39,15 +82,9 @@ jobs:
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
     steps:
-      - &checkout
-        uses: actions/checkout@v4
-      - &sdk
-        uses: actions/checkout@v4
-        # the SDK is private: a read-only deploy key of sebula/jacket-sdk, in this repository's secrets
-        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
-      - &python
-        uses: actions/setup-python@v5
-        with: { python-version: "${{ env.PY }}" }
+      - *checkout
+      - *sdk
+      - *python
       - &freedisk
         name: Free disk (Xcode versions not in use, Android SDK)
         run: |
@@ -55,11 +92,7 @@ jobs:
           for x in /Applications/Xcode*.app; do [ "$x" = "$cur" ] || sudo rm -rf "$x"; done
           sudo rm -rf "$HOME/Library/Android" /usr/local/share/android-sdk || true
           df -h /
-      - &tools
-        name: Tools
-        run: |
-          brew install llvm ninja
-          python -m pip install -q -U pip
+      - *tools
       - name: Build (PTX saved)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
@@ -101,8 +134,10 @@ jobs:
 
   mac:
     needs: linux-cubin
+    if: ${{ !cancelled() && (needs.linux-cubin.result == 'success' || inputs.reuse_run != '') }}
     runs-on: macos-26
     timeout-minutes: 360
+    permissions: { contents: read, actions: read }   # actions: another run's artifacts (reuse_run)
     steps:
       - *checkout
       - *sdk
@@ -110,9 +145,18 @@ jobs:
       - *freedisk
       - *tools
       - uses: actions/download-artifact@v4
-        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
+        with:
+          name: "cubin-${{ env.V }}-py${{ env.PY }}"
+          path: "${{ runner.temp }}/cubin"
+          run-id: "${{ inputs.reuse_run || github.run_id }}"
+          github-token: "${{ inputs.reuse_run != '' && github.token || '' }}"   # set: the API, for another run
       - uses: actions/download-artifact@v4
-        with: { pattern: "dev-${{ env.V }}-py${{ env.PY }}-*", merge-multiple: true, path: "${{ runner.temp }}/devall" }
+        with:
+          pattern: "dev-${{ env.V }}-py${{ env.PY }}-*"
+          merge-multiple: true
+          path: "${{ runner.temp }}/devall"
+          run-id: "${{ inputs.reuse_run || github.run_id }}"
+          github-token: "${{ inputs.reuse_run != '' && github.token || '' }}"   # set: the API, for another run
       - name: Build (machine code from the store)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
@@ -133,6 +177,7 @@ jobs:
     # the wheel with machine code, as a release of this repository: the pip index (sebula/jacket-pip) lists every
     # release's wheels within the hour
     needs: mac
+    if: ${{ !cancelled() && needs.mac.result == 'success' }}
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:

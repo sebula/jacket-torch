@@ -1,0 +1,10 @@
+# Files build.sh compiles in its quick check (JACKET_CHECK=1, the check job of build.yml), before the long jobs:
+# the ones that have broken before. One per line, from the PyTorch source folder; a glob takes its first match,
+# "includes:<header>" the first .cu that includes it. The files the version's pytorch.patch changes are added.
+# Each is compiled for one card generation; a line that matches nothing in a version is skipped.
+aten/src/ATen/native/transformers/cuda/mem_eff_attention/kernels/cutlassF_bf16_aligned.cu
+aten/src/ATen/native/transformers/cuda/mem_eff_attention/kernels/cutlassB_bf16_aligned_k128.cu
+includes:ATen/cuda/PhiloxUtils.cuh
+includes:cutlass/gemm/collective/collective_builder.hpp
+aten/src/ATen/DeviceAccelerator.cpp
+aten/src/ATen/native/Copy.cpp

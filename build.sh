@@ -13,6 +13,8 @@
 #   JACKET_LXRUN, JACKET_ROOT
 #                  with Jacket installed, machine code is made for each generation at build time; without it
 #                  the wheel carries PTX only and the card's driver compiles it on first use
+#   JACKET_CHECK   1: a quick check instead of the build: the patches, CMake's configure and the files in
+#                  check.txt only (the ones that have broken before); no wheel
 set -euo pipefail
 
 V=${1:?usage: build.sh <pytorch version, e.g. 2.15.0>}
@@ -50,8 +52,13 @@ export CUDA_PATH=$W/toolkit/nvidia/cu13
 # 2. build environment: PyTorch's own build requirements
 SRC=$W/pytorch-$V
 if [ ! -d "$SRC" ]; then
-  git clone -q --depth 1 --branch "v$V" --recurse-submodules --shallow-submodules \
-    https://github.com/pytorch/pytorch "$SRC"
+  # three tries: a runner's network fails now and then (2.16.0's last job, 11 minutes in: a submodule's server)
+  for try in 1 2 3; do
+    rm -rf "$SRC"
+    git clone -q --depth 1 --branch "v$V" --recurse-submodules --shallow-submodules \
+      https://github.com/pytorch/pytorch "$SRC" && break
+    [ $try = 3 ] && exit 1; echo "clone failed, again in a minute"; sleep 60
+  done
   git -C "$SRC" apply "$PATCHES/pytorch.patch"
   [ -f "$PATCHES/cutlass.patch" ] && git -C "$SRC/third_party/cutlass" apply "$PATCHES/cutlass.patch"
   "$PY" -I "$HERE/patches/both_gpus.py" "$SRC"   # CUDA and MPS in one build (every version)
@@ -88,6 +95,39 @@ export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
 export PYTORCH_BUILD_VERSION=$V+$TAG PYTORCH_BUILD_NUMBER=1
 cd "$SRC"
+if [ -n "${JACKET_CHECK:-}" ]; then
+  # PyTorch's own build until CMake has configured it and ninja starts (build/.ninja_log), then only the check
+  # files, with what they need generated first (ninja's order). setup.py (to 2.13) and scikit-build-core (2.14 on)
+  # both build in build/.
+  rm -rf build
+  set -m   # the build in a process group of its own, stopped whole
+  "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/dist" > "$W/configure.log" 2>&1 &
+  pid=$!; set +m
+  while kill -0 $pid 2>/dev/null && [ ! -f build/.ninja_log ]; do sleep 5; done
+  kill -TERM -- -$pid 2>/dev/null || true; wait $pid || true
+  [ -f build/build.ninja ] || { echo "CMake's configure failed:"; grep -A20 -E "CMake Error|error:" "$W/configure.log" | head -60; exit 1; }
+  echo "configured"
+  NINJA=$VENV/bin/ninja; [ -x "$NINJA" ] || NINJA=ninja   # the one PyTorch's build used
+  "$NINJA" -C build -t targets all | sed -n 's/^\(.*\.o\): .*/\1/p' > "$W/targets"
+  : > "$W/check-files"
+  sed 's/#.*//' "$HERE/check.txt" | awk 'NF' | while read -r l; do
+    case "$l" in
+      includes:*) grep -rlF --include='*.cu' "#include <${l#includes:}>" aten/src | sort | head -1 ;;
+      *) ls -d $l 2>/dev/null | head -1 ;;
+    esac
+  done >> "$W/check-files"
+  sed -nE 's#^[+]{3} b/(.*[.](cu|cpp))$#\1#p' "$PATCHES/pytorch.patch" >> "$W/check-files"
+  objs=()
+  for f in $(awk 'NF && !seen[$0]++' "$W/check-files"); do
+    o=$(grep -F "/$f.o" "$W/targets" | grep -E "(/__/|/)$f\.o\$" | head -1 || true)
+    if [ -n "$o" ]; then echo "check: $f"; objs+=("$o"); else echo "check: $f not in this build, skipped"; fi
+  done
+  [ ${#objs[@]} -gt 0 ] || { echo "no check file is in this build"; exit 1; }
+  start=$(date +%s)
+  "$NINJA" -C build -k 0 "${objs[@]}"
+  echo "check: ${#objs[@]} files compiled in $(( ($(date +%s) - start) / 60 )) minutes"
+  exit 0
+fi
 "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/dist"
 "$VENV/bin/pip" install -q wheel
 for f in "$W"/dist/torch-*.whl; do sh "$HERE/clean_paths.sh" "$f" "$VENV/bin/python"; done
