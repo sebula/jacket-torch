@@ -25,7 +25,17 @@ env:
   PY: ${{ inputs.python || '3.13' }}
 
 jobs:
+  split:
+    # one GPU code job per card generation, side by side: all of them in one job is over GitHub's 6 h job limit
+    runs-on: ubuntu-latest
+    outputs: { archs: "${{ steps.a.outputs.archs }}" }
+    steps:
+      - id: a
+        run: echo "archs=$(echo "$ARCHS" | tr ';' '\n' | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
   mac-ptx:
+    needs: split
+    strategy: { matrix: { arch: "${{ fromJSON(needs.split.outputs.archs) }}" } }
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
     steps:
@@ -60,12 +70,14 @@ jobs:
         run: |
           (while sleep 600; do echo "== $(date +%H:%M) $(df -h / | tail -1 | awk '{print $4}') free"; done) &
           start=$(date +%s)
-          ./build.sh "$V"
+          # every generation stays on the command lines (the same as the last job's), GPU code only for this one
+          JACKET_GPU_ARCHS=$(echo "${{ matrix.arch }}" | tr -d .) ./build.sh "$V"
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
+          mkdir -p "$RUNNER_TEMP/dev" && mv "$JACKET_PTX_EXPORT/dev" "$RUNNER_TEMP/dev/"
       - uses: actions/upload-artifact@v4
-        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
+        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}-${{ matrix.arch }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
       - uses: actions/upload-artifact@v4
-        with: { name: "torch-${{ env.V }}-py${{ env.PY }}-ptx-only", path: "${{ runner.temp }}/work/dist/*.whl", retention-days: 7 }
+        with: { name: "dev-${{ env.V }}-py${{ env.PY }}-${{ matrix.arch }}", path: "${{ runner.temp }}/dev", retention-days: 3 }
 
   linux-cubin:
     needs: mac-ptx
@@ -76,7 +88,7 @@ jobs:
       - *sdk
       - *python
       - uses: actions/download-artifact@v4
-        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/ptx" }
+        with: { pattern: "ptx-${{ env.V }}-py${{ env.PY }}-*", merge-multiple: true, path: "${{ runner.temp }}/ptx" }
       - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as build.sh)
         run: |
           python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
@@ -99,6 +111,8 @@ jobs:
       - *tools
       - uses: actions/download-artifact@v4
         with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "dev-${{ env.V }}-py${{ env.PY }}-*", merge-multiple: true, path: "${{ runner.temp }}/devall" }
       - name: Build (machine code from the store)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
@@ -107,6 +121,7 @@ jobs:
           WORK: ${{ runner.temp }}/work
           JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
           JACKET_CUBIN_REQUIRE: 1
+          JACKET_PTX_REUSE: ${{ runner.temp }}/devall   # the GPU code of the jobs above: host code only here
         run: |
           start=$(date +%s)
           ./build.sh "$V"

@@ -11,6 +11,9 @@ on:
     - cron: "41 4 * * 1"
   workflow_dispatch:
 
+# one list at a time: every push to build.sh or patches/ started another run of the same list side by side
+concurrency: { group: versions, cancel-in-progress: false }
+
 jobs:
   plan:
     runs-on: ubuntu-latest
