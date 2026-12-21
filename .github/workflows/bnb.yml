@@ -117,7 +117,10 @@ jobs:
         with: { name: "bitsandbytes-${{ matrix.v }}", path: "${{ runner.temp }}/work/dist/*.whl" }
 
   release:
+    # each version on its own: one version's failed or cancelled Mac job left the other's wheel unreleased (run
+    # 50811278753); a version without a wheel fails here at its download
     needs: [plan, mac]
+    if: ${{ !cancelled() && needs.plan.outputs.list != '[]' }}
     strategy: *matrix
     runs-on: ubuntu-latest
     permissions: { contents: write }
