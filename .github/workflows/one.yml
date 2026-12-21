@@ -1,7 +1,6 @@
 # Builds one torch and Python pair now: the one in one.txt's last line, when a push changes that file. For a pair
 # that must not wait for versions.yml's list (or failed there and is fixed), without starting the whole list again.
-# A third word, a run id: that run's GPU code and machine code of this pair are taken, and only the last Mac job and
-# the release run (build.yml's reuse_run).
+# GPU code an earlier run made with the same build files is taken from it (build.yml), not built again.
 name: one
 
 on:
@@ -15,18 +14,18 @@ concurrency: { group: one, cancel-in-progress: true }
 jobs:
   pick:
     runs-on: ubuntu-latest
-    outputs: { version: "${{ steps.p.outputs.version }}", python: "${{ steps.p.outputs.python }}", reuse: "${{ steps.p.outputs.reuse }}" }
+    outputs: { version: "${{ steps.p.outputs.version }}", python: "${{ steps.p.outputs.python }}" }
     steps:
       - uses: actions/checkout@v5
       - id: p
         run: |
-          read -r v py run < <(sed 's/#.*//' one.txt | awk 'NF == 2 || NF == 3' | tail -1)
-          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "python=$py" >> "$GITHUB_OUTPUT"; echo "reuse=$run" >> "$GITHUB_OUTPUT"
+          read -r v py _ < <(sed 's/#.*//' one.txt | awk 'NF >= 2' | tail -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "python=$py" >> "$GITHUB_OUTPUT"
 
   build:
     needs: pick
     if: needs.pick.outputs.version != ''
-    permissions: { contents: write, actions: write }   # build.yml's jobs ask for it (its release starts vision.yml)
+    permissions: { contents: write, actions: write }   # build.yml's jobs ask for it (an earlier run's GPU code; its release starts vision.yml)
     uses: ./.github/workflows/build.yml
-    with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}", reuse_run: "${{ needs.pick.outputs.reuse }}" }
+    with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}" }
     secrets: inherit

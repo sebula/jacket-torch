@@ -7,8 +7,9 @@
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
 # Before them, check: the patches, CMake's configure and the files that have broken before (check.txt) for one
 # generation, and clean_paths.sh on tiny wheels; a broken build stops there, in minutes, not hours in.
-# reuse_run: a run whose dev-* and cubin-* artifacts of this version are taken (kept 3 days): only mac and release
-# run, for a pair whose long jobs went through and whose last job failed on something else.
+# GPU code is kept (artifacts gpu-<version>-py<python>-<generations>-<key>, 3 days) and taken by a later run with the
+# same key: the build's files, the versions and the SDK's commit, which every job of a run uses (split pins it).
+# A run that GitHub left without a Mac runner for one job builds only what is missing the next time.
 # Started by versions.yml for each version it lists, or by hand. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
 name: build
 
@@ -18,14 +19,12 @@ on:
       version: { type: string, required: true }
       python: { type: string, required: true }
       archs: { type: string, default: "8.0;8.6;8.9;9.0;10.0;12.0" }   # all the SDK supports, as build.sh
-      reuse_run: { type: string, default: "" }
       check_only: { type: boolean, default: false }   # the check job alone (check.yml)
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version", default: "2.14.1" }
       archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.0;8.6;8.9;9.0;10.0;12.0" }
       python: { description: "Python version", default: "3.13" }
-      reuse_run: { description: "Run whose GPU code and machine code to take (only the last two jobs run)", default: "" }
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
@@ -34,7 +33,6 @@ env:
 
 jobs:
   check:
-    if: inputs.reuse_run == ''
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -71,22 +69,45 @@ jobs:
     needs: check
     if: ${{ !inputs.check_only }}
     # the generations two by two ("80 86", "89 90", "100 120"), one GPU code job each, side by side: all of them in
-    # one job is over GitHub's 6 h job limit, one job each asks for more Mac runners than GitHub has to spare
+    # one job is over GitHub's 6 h job limit, one job each asks for more Mac runners than GitHub has to spare.
+    # A group whose GPU code an earlier run made with the same key is taken from it, not built again.
     runs-on: ubuntu-latest
-    outputs: { groups: "${{ steps.a.outputs.groups }}" }
+    permissions: { contents: read, actions: read }
+    outputs:
+      sdk: ${{ steps.a.outputs.sdk }}
+      key: ${{ steps.a.outputs.key }}
+      all: ${{ steps.a.outputs.all }}
+      todo: ${{ steps.a.outputs.todo }}
     steps:
+      - *checkout
+      - *sdk
       - id: a
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          echo "groups=$(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//' | jq -R '{archs: ., name: gsub(" "; "-")}' | jq -sc .)" >> "$GITHUB_OUTPUT"
+          sdk=$(git -C sdk rev-parse HEAD)
+          key=$({ echo "$V $PY $ARCHS $sdk"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
+          echo "SDK $sdk, key $key"
+          all="["; todo="["
+          for g in $(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//; s/ /-/g'); do
+            name="gpu-$V-py$PY-$g-$key"
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=10" \
+              -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+            if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
+            all="$all{\"name\":\"$name\",\"run\":\"${run:-$GITHUB_RUN_ID}\"},"
+          done
+          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; } >> "$GITHUB_OUTPUT"
 
   mac-ptx:
     needs: split
-    strategy: { matrix: { include: "${{ fromJSON(needs.split.outputs.groups) }}" } }
+    if: needs.split.outputs.todo != '[]'
+    strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.split.outputs.todo) }}" } }
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
     steps:
       - *checkout
-      - *sdk
+      - &sdkpinned
+        uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: "${{ needs.split.outputs.sdk }}", path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
       - *python
       - &freedisk
         name: Free disk (Xcode versions not in use, Android SDK)
@@ -103,65 +124,64 @@ jobs:
           MAX_JOBS: 3
           WORK: ${{ runner.temp }}/work
           JACKET_PTX_ONLY: 1
-          JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx
+          JACKET_PTX_EXPORT: ${{ runner.temp }}/gpu   # <key>.ptx and .args for machine code, dev/ for the last job
           JACKET_GPU_ARCHS: ${{ matrix.archs }}
         run: |
           (while sleep 600; do echo "== $(date +%H:%M) $(df -h / | tail -1 | awk '{print $4}') free"; done) &
           start=$(date +%s)
           # every generation stays on the command lines (the same as the last job's), GPU code only for these
           ./build.sh "$V"
-          echo "build took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
-          mkdir -p "$RUNNER_TEMP/dev" && mv "$JACKET_PTX_EXPORT/dev" "$RUNNER_TEMP/dev/"
+          echo "took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
       - uses: actions/upload-artifact@v4
-        with: { name: "ptx-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}", path: "${{ runner.temp }}/ptx", retention-days: 3 }
-      - uses: actions/upload-artifact@v4
-        with: { name: "dev-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}", path: "${{ runner.temp }}/dev", retention-days: 3 }
+        with: { name: "gpu-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}-${{ needs.split.outputs.key }}", path: "${{ runner.temp }}/gpu", retention-days: 3 }
 
   linux-cubin:
-    needs: mac-ptx
+    needs: [split, mac-ptx]
+    # mac-ptx skipped: every group came from an earlier run
+    if: ${{ !cancelled() && needs.split.result == 'success' && (needs.mac-ptx.result == 'success' || needs.mac-ptx.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
+    permissions: { contents: read, actions: read }
     steps:
       - *checkout
-      - *sdk
+      - *sdkpinned
       - *python
-      - uses: actions/download-artifact@v4
-        with: { pattern: "ptx-${{ env.V }}-py${{ env.PY }}-*", merge-multiple: true, path: "${{ runner.temp }}/ptx" }
+      - &gpucode
+        name: GPU code of every group (this run's, or the earlier run's that made it)
+        env: { GH_TOKEN: "${{ github.token }}", ALL: "${{ needs.split.outputs.all }}" }
+        run: |
+          echo "$ALL" | jq -r '.[] | "\(.run) \(.name)"' | while read -r run name; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "$RUNNER_TEMP/gpu/$name"
+            echo "$name (run $run): $(find "$RUNNER_TEMP/gpu/$name" -maxdepth 1 -name '*.ptx' | wc -l) PTX"
+          done
       - name: NVIDIA's toolkit (Linux arm64 wheels from PyPI, as build.sh)
         run: |
           python -m pip download -q --no-deps --only-binary=:all: -r toolkit.txt -d "$RUNNER_TEMP/dl"
           for f in "$RUNNER_TEMP"/dl/*.whl; do unzip -qo "$f" 'nvidia/*' -d "$RUNNER_TEMP/tk"; done
       - name: Machine code
         env: { CUDA_PATH: "${{ runner.temp }}/tk/nvidia/cu13" }
-        run: bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
+        run: |
+          mkdir -p "$RUNNER_TEMP/ptx"
+          for d in "$RUNNER_TEMP"/gpu/*/; do cp "$d"*.ptx "$d"*.args "$RUNNER_TEMP/ptx/"; done
+          bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
       - uses: actions/upload-artifact@v4
         with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin", retention-days: 3 }
 
   mac:
-    needs: linux-cubin
-    if: ${{ !cancelled() && (needs.linux-cubin.result == 'success' || inputs.reuse_run != '') }}
+    needs: [split, linux-cubin]
+    if: ${{ !cancelled() && needs.linux-cubin.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 360
-    permissions: { contents: read, actions: read }   # actions: another run's artifacts (reuse_run)
+    permissions: { contents: read, actions: read }   # actions: the GPU code of an earlier run
     steps:
       - *checkout
-      - *sdk
+      - *sdkpinned
       - *python
       - *freedisk
       - *tools
       - uses: actions/download-artifact@v4
-        with:
-          name: "cubin-${{ env.V }}-py${{ env.PY }}"
-          path: "${{ runner.temp }}/cubin"
-          run-id: "${{ inputs.reuse_run || github.run_id }}"
-          github-token: "${{ inputs.reuse_run != '' && github.token || '' }}"   # set: the API, for another run
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: "dev-${{ env.V }}-py${{ env.PY }}-*"
-          merge-multiple: true
-          path: "${{ runner.temp }}/devall"
-          run-id: "${{ inputs.reuse_run || github.run_id }}"
-          github-token: "${{ inputs.reuse_run != '' && github.token || '' }}"   # set: the API, for another run
+        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
+      - *gpucode
       - name: Build (machine code from the store)
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
@@ -172,6 +192,9 @@ jobs:
           JACKET_CUBIN_REQUIRE: 1
           JACKET_PTX_REUSE: ${{ runner.temp }}/devall   # the GPU code of the jobs above: host code only here
         run: |
+          mkdir -p "$JACKET_PTX_REUSE/dev"
+          for d in "$RUNNER_TEMP"/gpu/*/; do cp "$d"dev/* "$JACKET_PTX_REUSE/dev/"; done
+          echo "$(ls "$JACKET_PTX_REUSE/dev" | wc -l) files' GPU code"
           start=$(date +%s)
           ./build.sh "$V"
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes"
