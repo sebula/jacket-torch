@@ -106,13 +106,8 @@ jobs:
           JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
           JACKET_CUBIN_REQUIRE: 1
         run: |
+          # nothing of the build machine in what ships: bnb.sh's clean_paths.sh checks every library
           ./bnb.sh "${{ matrix.v }}"
-          cd "$RUNNER_TEMP/work/dist"
-          python -m zipfile -e bitsandbytes-*.whl "$RUNNER_TEMP/check"
-          bad=$(find "$RUNNER_TEMP/check" -name '*.dylib' | xargs otool -L | grep -v ':$' |
-            grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/)' || true)
-          [ -z "$bad" ] || { echo "paths of the build machine:"; echo "$bad"; exit 1; }
-          find "$RUNNER_TEMP/check" -name '*.dylib' | xargs otool -l | grep -A2 LC_RPATH | grep path || true
       - uses: actions/upload-artifact@v4
         with: { name: "bitsandbytes-${{ matrix.v }}", path: "${{ runner.temp }}/work/dist/*.whl" }
 

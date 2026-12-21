@@ -91,13 +91,9 @@ jobs:
           JACKET_CUBIN_STORE: ${{ runner.temp }}/cubin
           JACKET_CUBIN_REQUIRE: 1
         run: |
+          # nothing of the build machine in what ships: vision.sh's clean_paths.sh checks every library (a bundled
+          # library's own name, delocate's /DLC/..., is no dependency; this job's own check took it for one)
           ./vision.sh "$VV" "$TV" $PIN
-          cd "$RUNNER_TEMP/work/dist"
-          # nothing of the build machine in what ships: only system libraries, @rpath and @loader_path
-          python -m zipfile -e torchvision-*.whl "$RUNNER_TEMP/check"
-          bad=$(find "$RUNNER_TEMP/check" -name '*.so' -o -name '*.dylib' | xargs otool -L | grep -v ':$' |
-            grep -v -E '^\s+(/usr/lib/|/System/|@rpath/|@loader_path/)' || true)
-          [ -z "$bad" ] || { echo "paths of the build machine:"; echo "$bad"; exit 1; }
       - uses: actions/upload-artifact@v4
         with: { name: "torchvision-${{ env.VV }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }
 
