@@ -83,7 +83,9 @@ fi
 echo "__global__ void k(){}" > "$W/view.cu"
 VIEW=$("$SDK/bin/nvcc" -v -c "$W/view.cu" -o /dev/null 2>&1 | sed -n 's/^#\$ TOP=//p' || true)
 [ -n "$VIEW" ] || { echo "the SDK's nvcc found no toolkit"; exit 1; }
-CLANG=$(xcrun -f clang); CLANGXX=$(xcrun -f clang++)
+# the system's clang shims (xcrun -f gives the toolchain's own, which doesn't add the macOS SDK: no <cassert>)
+CLANG=/usr/bin/clang; CLANGXX=/usr/bin/clang++
+export SDKROOT=${SDKROOT:-$(xcrun --show-sdk-path)}
 export CUDA_HOME=$VIEW
 # one word each: torch's extension builder quotes CC/CXX whole ("jacket-cc clang++: No such file")
 mkdir -p "$W/cc"
