@@ -101,6 +101,9 @@ export FORCE_CUDA=1 FORCE_MPS=1 TORCHVISION_USE_PNG=0 TORCHVISION_USE_JPEG=0 TOR
 export BUILD_VERSION=$VV+$TAG
 [ "$PIN" = exact ] && export PYTORCH_VERSION=$TV
 export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
+# GPU code without assert: macOS's assert calls __assert_rtn, a function of the Mac only, which GPU code can't call
+# ("reference to __host__ function '__assert_rtn' in __host__ __device__ function"); torchvision reads NVCC_FLAGS
+export NVCC_FLAGS="${NVCC_FLAGS:+$NVCC_FLAGS }-DNDEBUG"
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
 rm -rf "$W/vision-out"; mkdir -p "$W/vision-out"
 (cd "$SRC" && rm -rf build && "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/vision-out")
