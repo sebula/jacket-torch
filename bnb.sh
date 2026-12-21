@@ -81,4 +81,5 @@ mv "$D/bitsandbytes-$V.dist-info" "$D/bitsandbytes-$V+$TAG.dist-info"
 mv "$D" "$W/bnb-whl/bitsandbytes-$V+$TAG"
 rm -f "$W"/dist/bitsandbytes-*.whl
 "$PY" -m wheel pack -d "$W/dist" "$W/bnb-whl/bitsandbytes-$V+$TAG" >/dev/null
+for f in "$W"/dist/bitsandbytes-*.whl; do sh "$HERE/clean_paths.sh" "$f" "$PY"; done
 ls -la "$W/dist"

@@ -89,4 +89,6 @@ export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the
 export PYTORCH_BUILD_VERSION=$V+$TAG PYTORCH_BUILD_NUMBER=1
 cd "$SRC"
 "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/dist"
+"$VENV/bin/pip" install -q wheel
+for f in "$W"/dist/torch-*.whl; do sh "$HERE/clean_paths.sh" "$f" "$VENV/bin/python"; done
 ls -la "$W/dist"

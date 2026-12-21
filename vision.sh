@@ -114,4 +114,5 @@ cp -p "$T"/image*.so "$O/"
 ls "$O"/*.so
 rm -f "$W"/dist/torchvision-*.whl
 "$VENV/bin/python" -m wheel pack -d "$W/dist" "$(dirname "$O")" >/dev/null
+for f in "$W"/dist/torchvision-*.whl; do sh "$HERE/clean_paths.sh" "$f" "$VENV/bin/python"; done
 ls -la "$W/dist"
