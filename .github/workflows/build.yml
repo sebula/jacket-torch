@@ -5,11 +5,13 @@
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
-# Before them, check: the patches, CMake's configure and the files that have broken before (check.txt) for one
+# Before them, check: the patches, CMake's configure and the files that have broken before (check.txt) for every
 # generation, and clean_paths.sh on tiny wheels; a broken build stops there, in minutes, not hours in.
 # GPU code is kept (artifacts gpu-<version>-py<python>-<generations>-<key>, 3 days) and taken by a later run with the
-# same key: the build's files, the versions and the SDK's commit, which every job of a run uses (split pins it).
-# A run that GitHub left without a Mac runner for one job builds only what is missing the next time.
+# same key: the build's files, the versions and the last SDK commit that changed its compiler. split pins the SDK's
+# commit for every job of the run.
+# A run that GitHub left without a Mac runner for one job builds only what is missing the next time, and leaves out
+# the check (saved GPU code with this key: the check passed with these files).
 # Started by versions.yml for each version it lists, or by hand. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
 name: build
 
@@ -33,6 +35,8 @@ env:
 
 jobs:
   check:
+    needs: split
+    if: ${{ inputs.check_only || needs.split.outputs.saved == '0' }}
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -52,7 +56,7 @@ jobs:
           python -m pip install -q -U pip
       - name: clean_paths.sh on tiny wheels
         run: bash test_clean_paths.sh python
-      - name: Patches, configure, the files that broke before (check.txt), one generation
+      - name: Patches, configure, the files that broke before (check.txt), every generation
         env:
           JACKET_SDK: ${{ github.workspace }}/sdk
           PYTHON: python
@@ -62,12 +66,10 @@ jobs:
           JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx   # JACKET_GPU_ARCHS is read with it only
         run: |
           start=$(date +%s)
-          JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr ';' '\n' | tail -1 | tr -d .) ./build.sh "$V"
+          JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr -d . | tr ';' ' ') ./build.sh "$V"
           echo "check took $(( ($(date +%s) - start) / 60 )) minutes"
 
   split:
-    needs: check
-    if: ${{ !inputs.check_only }}
     # the generations two by two ("80 86", "89 90", "100 120"), one GPU code job each, side by side: all of them in
     # one job is over GitHub's 6 h job limit, one job each asks for more Mac runners than GitHub has to spare.
     # A group whose GPU code an earlier run made with the same key is taken from it, not built again.
@@ -78,28 +80,33 @@ jobs:
       key: ${{ steps.a.outputs.key }}
       all: ${{ steps.a.outputs.all }}
       todo: ${{ steps.a.outputs.todo }}
+      saved: ${{ steps.a.outputs.saved }}   # how many groups an earlier run made
     steps:
       - *checkout
-      - *sdk
+      - uses: actions/checkout@v4   # with its history, for the key
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}", fetch-depth: 0 }
       - id: a
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           sdk=$(git -C sdk rev-parse HEAD)
-          key=$({ echo "$V $PY $ARCHS $sdk"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
-          echo "SDK $sdk, key $key"
-          all="["; todo="["
+          # the key: the last SDK commit that changed what makes GPU code, not one to the forwarder or the tests
+          cc=$(git -C sdk log -1 --format=%H -- bin clang include)
+          key=$({ echo "$V $PY $ARCHS $cc"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
+          echo "SDK $sdk, its compiler $cc, key $key"
+          all="["; todo="["; saved=0
           for g in $(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//; s/ /-/g'); do
             name="gpu-$V-py$PY-$g-$key"
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=10" \
               -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
-            if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
+            if [ -n "$run" ]; then echo "$g: from run $run"; saved=$((saved + 1)); else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
             all="$all{\"name\":\"$name\",\"run\":\"${run:-$GITHUB_RUN_ID}\"},"
           done
-          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; } >> "$GITHUB_OUTPUT"
+          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "saved=$saved"; } >> "$GITHUB_OUTPUT"
 
   mac-ptx:
-    needs: split
-    if: needs.split.outputs.todo != '[]'
+    needs: [split, check]
+    # check skipped: it passed when an earlier run made the GPU code that is saved
+    if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && (needs.check.result == 'success' || needs.check.result == 'skipped') && needs.split.outputs.todo != '[]' }}
     strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.split.outputs.todo) }}" } }
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
     timeout-minutes: 360
@@ -137,8 +144,8 @@ jobs:
 
   linux-cubin:
     needs: [split, mac-ptx]
-    # mac-ptx skipped: every group came from an earlier run
-    if: ${{ !cancelled() && needs.split.result == 'success' && (needs.mac-ptx.result == 'success' || needs.mac-ptx.result == 'skipped') }}
+    # mac-ptx skipped: every group came from an earlier run (or the check stopped the build: then todo isn't empty)
+    if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && (needs.mac-ptx.result == 'success' || (needs.mac-ptx.result == 'skipped' && needs.split.outputs.todo == '[]')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     permissions: { contents: read, actions: read }

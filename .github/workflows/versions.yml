@@ -1,11 +1,12 @@
 # Builds the torch and Python versions in versions.txt that have no release yet, plus PyTorch's newest version for
-# Python 3.12 and 3.13, through build.yml: all of them in one run, one pair after the other in the file's order
-# (max-parallel 1), so each pair gets every Mac runner it needs and the next starts when one is done, without
-# waiting for a schedule. A push of the build's files replaces a run that is going (its new run starts over,
-# released pairs skipped); the hourly schedule and a start by hand wait for it instead.
-# A pair with a failed job at this commit is passed over until the next commit (a fix); a job that was only
-# cancelled (GitHub had no Mac runner for it) doesn't count. A pair one.yml is building (the last line of one.txt,
-# its run not finished) is left to it.
+# Python 3.12 and 3.13, through build.yml: one pair per run, the first in the file's order, so it gets every Mac
+# runner it needs. When a run ends it starts the next one itself (job next), which looks at the list again: the
+# same pair if GitHub had no Mac runner for one of its jobs (its finished GPU code is taken, build.yml), else the
+# next pair. The hourly schedule starts the chain again if it ever breaks.
+# A push of the build's files replaces a run that is going; the schedule, job next and a start by hand wait for it.
+# A pair with a failed job at this commit, or one stopped by its time limit, is passed over until the next commit
+# (a fix); a job that never got a runner doesn't count. Deleting a run from the list deletes what this reads, and
+# its saved GPU code. A pair one.yml is building (the last line of one.txt, its run not finished) is left to it.
 name: versions
 
 on:
@@ -33,31 +34,45 @@ jobs:
           { sed 's/#.*//' versions.txt; echo "$newest 3.13"; echo "$newest 3.12"; } | awk 'NF == 2 && !seen[$1" "$2]++' > want
           # one.yml's pair while its run is going
           one=""
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/one.yml/runs?per_page=1" -q '.workflow_runs[0].status')" != completed ]; then
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/one.yml/runs?per_page=1" -q '.workflow_runs[0].status // "completed"')" != completed ]; then
             one=$(sed 's/#.*//' one.txt | awk 'NF >= 2 { p = $1" "$2 } END { print p }')
           fi
-          # pairs with a failed job at this commit (job names "build (<version>, <python>) / <job>")
-          for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/versions.yml/runs?head_sha=$GITHUB_SHA&per_page=100" -q '.workflow_runs[].id'); do
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure") | .name'
-          done | sed -n 's/^build (\([^,]*\), \([^)]*\)).*/\1 \2/p' | sort -u > failed
+          # pairs with a failed job at this commit (job names "build (<version>, <python>) / <job>"); a job cancelled
+          # on a runner, in a run nobody cancelled, ran into its time limit: trying again would only repeat that
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/versions.yml/runs?head_sha=$GITHUB_SHA&per_page=100" \
+            -q '.workflow_runs[] | "\(.id) \(.conclusion)"' > runs
+          while read -r r how; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/jobs?per_page=100" > jobs.json
+            jq -r --arg how "$how" '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or
+              (.conclusion == "cancelled" and $how != "cancelled" and (.runner_name // "") != "")) | .name' jobs.json
+          done < runs | sed -n 's/^build (\([^,]*\), \([^)]*\)).*/\1 \2/p' | sort -u > failed
           echo "one.yml is building: ${one:-nothing}; failed at this commit: $(tr '\n' ';' < failed)"
-          list="["
+          pick=""
           while read -r v py; do
             if gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$v $py: released"; continue; fi
             if [ "$v $py" = "$one" ]; then echo "$v $py: one.yml builds it"; continue; fi
             if grep -qx "$v $py" failed; then echo "$v $py: failed at this commit, passed over"; continue; fi
-            echo "$v $py: to build"; list="$list{\"version\":\"$v\",\"python\":\"$py\"},"
+            if [ -z "$pick" ]; then pick="$v $py"; echo "$v $py: to build now"; else echo "$v $py: waits"; fi
           done < want
-          echo "list=${list%,}]" >> "$GITHUB_OUTPUT"
+          if [ -n "$pick" ]; then list="[{\"version\":\"${pick% *}\",\"python\":\"${pick#* }\"}]"; else list="[]"; fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
     if: needs.plan.outputs.list != '[]'
     strategy:
-      fail-fast: false
-      max-parallel: 1
       matrix: { include: "${{ fromJSON(needs.plan.outputs.list) }}" }
     permissions: { contents: write, actions: write }   # actions: read for artifacts, write to start vision.yml
     uses: ./.github/workflows/build.yml
     with: { version: "${{ matrix.version }}", python: "${{ matrix.python }}" }
     secrets: inherit
+
+  next:
+    # whatever became of the pair, unless the run itself was cancelled (by hand, or by a push whose run goes on)
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.list != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: { actions: write }
+    steps:
+      - run: gh workflow run versions.yml -R "$GITHUB_REPOSITORY" --ref main
+        env: { GH_TOKEN: "${{ github.token }}" }
