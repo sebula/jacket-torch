@@ -9,6 +9,7 @@ on:
     paths: ["bnb.sh", "bnb.txt", ".github/workflows/bnb.yml", "patches/host_minmax.h"]
   schedule:
     - cron: "41 5 * * *"
+  workflow_dispatch:   # job again, below
 
 concurrency: { group: bitsandbytes, cancel-in-progress: false }
 
@@ -130,3 +131,14 @@ jobs:
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "bitsandbytes $V" --latest=false \
               --notes "bitsandbytes $V for Apple silicon Macs with an NVIDIA card: its own Mac wheel with its CUDA library added (built from its source). Install through the index: https://sebula.github.io/jacket-pip/simple/"
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
+
+  again:
+    # a job that GitHub had no Mac runner for ends as cancelled: a new run then builds what still has no release
+    # (0.51.0 in run 50994636769). Not after a failed job, which would only fail again
+    needs: [plan, mac-ptx, linux-cubin, mac, release]
+    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    permissions: { actions: write }
+    steps:
+      - run: gh workflow run bnb.yml -R "$GITHUB_REPOSITORY" --ref main
+        env: { GH_TOKEN: "${{ github.token }}" }
