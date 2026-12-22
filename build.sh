@@ -7,7 +7,7 @@
 #   JACKET_SDK     checkout of the SDK (required)
 #   PYTHON         Python to build for (default python3; one wheel per Python version)
 #   CUDA_TAG       local version tag, as PyTorch names its CUDA builds (default cu135: CUDA 13.5)
-#   ARCHS          GPU generations (default: all the SDK supports; e.g. "12.0" for RTX 50 only)
+#   ARCHS          GPU generations (default: 8.6;8.9;12.0, the RTX and RTX PRO cards; e.g. "12.0" for RTX 50 only)
 #   WORK           work folder (default ./work)
 #   MAX_JOBS       parallel compile jobs (default: number of cores)
 #   JACKET_LXRUN, JACKET_ROOT
@@ -88,7 +88,9 @@ export CUDA_TOOLKIT_ROOT=$VIEW CUDA_BIN_PATH=$VIEW CUDNN_ROOT=$VIEW CUDNN_INCLUD
   CUDNN_LIBRARY=$VIEW/lib/libcudnn.dylib CUSPARSELT_ROOT_DIR=$VIEW CUSPARSELT_INCLUDE_DIR=$VIEW/include \
   CMAKE_C_COMPILER_LAUNCHER=$SDK/bin/jacket-cc CMAKE_CXX_COMPILER_LAUNCHER=$SDK/bin/jacket-cc \
   CMAKE_C_LINKER_LAUNCHER=$SDK/bin/jacket-cc CMAKE_CXX_LINKER_LAUNCHER=$SDK/bin/jacket-cc
-export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.0;8.6;8.9;9.0;10.0;12.0}
+# the desktop and workstation cards: 8.6 RTX 30 and RTX A6000, 8.9 RTX 40 and RTX 6000 Ada, 12.0 RTX 50 and RTX PRO 6000
+# Blackwell. The SDK can do 8.0, 9.0 and 10.0 too (A100, H100, B200): data-center cards, later (half the build time)
+export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.6;8.9;12.0}
 # as PyTorch's own CUDA 13 wheels, less what needs several cards or Linux servers (NCCL, NVSHMEM, cuFile) and
 # cuDSS (not in PyTorch's CUDA 13 wheels either). MPS stays on, so the Apple GPU works next to the card.
 # MSLK off (USE_FBGEMM_GENAI=0, here before, is read by no version built here): 57 files of 4-bit and MX matrix
@@ -117,6 +119,13 @@ if [ -n "${JACKET_CHECK:-}${JACKET_PTX_ONLY:-}" ]; then
   NINJA=$VENV/bin/ninja; [ -x "$NINJA" ] || NINJA=ninja   # the one PyTorch's build used
   "$NINJA" -C build -t targets all > "$W/targets.all"
   if grep -q 'mslk\.dir/.*\.cu\.o: ' "$W/targets.all"; then echo "MSLK is in this build, USE_MSLK=0 above did nothing"; exit 1; fi
+  if [ -n "${JACKET_CHECK:-}" ] && [ -n "${JACKET_GPU_ARCHS:-}" ]; then
+    # a split build: every generation on the command lines is one of the GPU code jobs' (all of them, in the check)
+    asked=$(grep -oE 'code=sm_[0-9]+' build/build.ninja | sed 's/.*_//' | sort -un | tr '\n' ' ')
+    echo "generations asked for: ${asked:-none found}; made by the jobs: $JACKET_GPU_ARCHS"
+    [ -n "$asked" ] || exit 1
+    for g in $asked; do case " $JACKET_GPU_ARCHS " in *" $g "*) ;; *) echo "no job makes GPU code for $g"; exit 1 ;; esac; done
+  fi
   if [ -n "${JACKET_PTX_ONLY:-}" ]; then
     # every CUDA object (CMake's rule for them is CUDA_COMPILER__<target>_<config>), with what they need first
     sed -n 's/^\(.*\.o\): CUDA_COMPILER.*/\1/p' "$W/targets.all" > "$W/cuda-objs"

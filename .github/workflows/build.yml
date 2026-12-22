@@ -1,7 +1,7 @@
 # Builds a torch wheel with the card's machine code, on GitHub's runners only. GitHub's Mac runners can't run
 # lxrun (no Hypervisor.framework), which the SDK's nvcc uses to turn PTX into machine code, so:
 #   1. mac-ptx:     the CUDA files only (build.sh's JACKET_PTX_ONLY), saving every PTX (the SDK's
-#                   JACKET_PTX_EXPORT); two card generations per job, three jobs side by side
+#                   JACKET_PTX_EXPORT); two card generations per job, the jobs side by side
 #   2. linux-cubin: NVIDIA's nvJitLink, native on Linux arm64, makes machine code from each (ptx2cubin-store.sh)
 #   3. mac:         the same build again, taking the machine code by key (JACKET_CUBIN_STORE); every kernel must
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
@@ -21,25 +21,28 @@ on:
     inputs:
       version: { type: string, required: true }
       python: { type: string, required: true }
-      archs: { type: string, default: "8.0;8.6;8.9;9.0;10.0;12.0" }   # all the SDK supports, as build.sh
+      archs: { type: string, default: "8.6;8.9;12.0" }   # as build.sh, which says why
       check_only: { type: boolean, default: false }   # the check job alone (check.yml)
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version", default: "2.14.1" }
-      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.0;8.6;8.9;9.0;10.0;12.0" }
+      archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
       python: { description: "Python version", default: "3.13" }
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
-  ARCHS: ${{ inputs.archs || '8.0;8.6;8.9;9.0;10.0;12.0' }}
+  ARCHS: ${{ inputs.archs || '8.6;8.9;12.0' }}
   PY: ${{ inputs.python || '3.13' }}
+  # generations PyTorch adds by itself to some files (RowwiseScaledMM.cu, cmake/Codegen.cmake): 12.1 with 12.0, 10.3
+  # with 10.0. Made with the generation that brings them, else the last job finds no machine code for them
+  EXTRA: 's/(^| )120( |$)/\1120 121\2/; s/(^| )100( |$)/\1100 103\2/'
 
 jobs:
   check:
     needs: split
     if: ${{ needs.split.outputs.checked == '' }}
     runs-on: macos-26
-    timeout-minutes: 240   # 93 minutes for 2.16.0: twelve files, six generations each
+    timeout-minutes: 240   # 93 minutes for 2.16.0 with six generations: twelve files, each for every one
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -67,14 +70,14 @@ jobs:
           JACKET_PTX_EXPORT: ${{ runner.temp }}/ptx   # JACKET_GPU_ARCHS is read with it only
         run: |
           start=$(date +%s)
-          JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr -d . | tr ';' ' ') ./build.sh "$V"
+          JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr -d . | tr ';' ' ' | sed -E "$EXTRA") ./build.sh "$V"
           echo "check took $(( ($(date +%s) - start) / 60 )) minutes"
           echo "run $GITHUB_RUN_ID" > "$RUNNER_TEMP/checked"
       - uses: actions/upload-artifact@v4   # passed: not again for these files
         with: { name: "${{ needs.split.outputs.marker }}", path: "${{ runner.temp }}/checked", retention-days: 14, overwrite: true }
 
   split:
-    # the generations two by two ("80 86", "89 90", "100 120"), one GPU code job each, side by side: all of them in
+    # the generations two by two ("86 89", "120"), one GPU code job each, side by side: all of them in
     # one job is over GitHub's 6 h job limit, one job each asks for more Mac runners than GitHub has to spare.
     # A group whose GPU code an earlier run made with the same key is taken from it, not built again.
     runs-on: ubuntu-latest
@@ -109,7 +112,7 @@ jobs:
             name="gpu-$V-py$PY-$g-$key"
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=10" \
               -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
-            if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
+            if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"$(echo "${g//-/ }" | sed -E "$EXTRA")\",\"name\":\"$g\"},"; fi
             all="$all{\"name\":\"$name\",\"run\":\"${run:-$GITHUB_RUN_ID}\"},"
           done
           { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "marker=$marker"; echo "checked=$checked"; } >> "$GITHUB_OUTPUT"
