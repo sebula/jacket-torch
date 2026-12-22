@@ -91,9 +91,12 @@ export CUDA_TOOLKIT_ROOT=$VIEW CUDA_BIN_PATH=$VIEW CUDNN_ROOT=$VIEW CUDNN_INCLUD
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.0;8.6;8.9;9.0;10.0;12.0}
 # as PyTorch's own CUDA 13 wheels, less what needs several cards or Linux servers (NCCL, NVSHMEM, cuFile) and
 # cuDSS (not in PyTorch's CUDA 13 wheels either). MPS stays on, so the Apple GPU works next to the card.
+# MSLK off (USE_FBGEMM_GENAI=0, here before, is read by no version built here): 57 files of 4-bit and MX matrix
+# products that PyTorch runs on generation 10.x only, NVIDIA's data-center cards. PyTorch turns it on by itself when
+# 10.0 is in the list; clang rejects its code (54 files, after 3 hours: 2.16.0, run 50994636632).
 export USE_CUDA=1 USE_FLASH_ATTENTION=1 USE_MEM_EFF_ATTENTION=1 USE_CUDNN=1 USE_CUSPARSELT=1 USE_KINETO=1 \
   USE_CUDSS=0 USE_NCCL=0 USE_DISTRIBUTED=0 USE_CUFILE=0 \
-  USE_FBGEMM_GENAI=0 USE_MPS=1 USE_XPU=0 USE_ROCM=0 BUILD_TEST=0
+  USE_MSLK=0 USE_MPS=1 USE_XPU=0 USE_ROCM=0 BUILD_TEST=0
 export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
 export PYTORCH_BUILD_VERSION=$V+$TAG PYTORCH_BUILD_NUMBER=1
@@ -113,6 +116,7 @@ if [ -n "${JACKET_CHECK:-}${JACKET_PTX_ONLY:-}" ]; then
   trap 'echo "check: stopped at line $LINENO: $BASH_COMMAND"' ERR   # no silent stop
   NINJA=$VENV/bin/ninja; [ -x "$NINJA" ] || NINJA=ninja   # the one PyTorch's build used
   "$NINJA" -C build -t targets all > "$W/targets.all"
+  if grep -q 'mslk\.dir/.*\.cu\.o: ' "$W/targets.all"; then echo "MSLK is in this build, USE_MSLK=0 above did nothing"; exit 1; fi
   if [ -n "${JACKET_PTX_ONLY:-}" ]; then
     # every CUDA object (CMake's rule for them is CUDA_COMPILER__<target>_<config>), with what they need first
     sed -n 's/^\(.*\.o\): CUDA_COMPILER.*/\1/p' "$W/targets.all" > "$W/cuda-objs"

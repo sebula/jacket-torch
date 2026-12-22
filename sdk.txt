@@ -1,3 +1,2 @@
 # torch and Python versions that keep one jacket-sdk commit, one per line; every other builds with the SDK's main.
 # For a version whose GPU code is partly made: a newer compiler would start it again from nothing (the key).
-2.16.0 3.13 072529984380fa2a5486105f7f8bf45180b48631   # main got f77818c while its run 50994636632 was going; take the line out once it is released
