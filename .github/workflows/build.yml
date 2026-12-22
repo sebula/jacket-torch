@@ -10,8 +10,9 @@
 # GPU code is kept (artifacts gpu-<version>-py<python>-<generations>-<key>, 3 days) and taken by a later run with the
 # same key: the build's files, the versions and the last SDK commit that changed its compiler. split pins the SDK's
 # commit for every job of the run.
-# A run that GitHub left without a Mac runner for one job builds only what is missing the next time, and leaves out
-# the check (saved GPU code with this key: the check passed with these files).
+# A run that GitHub left without a Mac runner for one job builds only what is missing the next time. The
+# check runs once per key too: when it passes it leaves a marker (artifact checked-<version>-py<python>-<key>), which
+# check.yml's runs leave as well.
 # Started by versions.yml for each version it lists, or by hand. The private SDK comes in with a read-only deploy key (secret SDK_DEPLOY_KEY; its public half is a deploy key of sebula/jacket-sdk).
 name: build
 
@@ -36,9 +37,9 @@ env:
 jobs:
   check:
     needs: split
-    if: ${{ inputs.check_only || needs.split.outputs.saved == '0' }}
+    if: ${{ needs.split.outputs.checked == '' }}
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 240   # 93 minutes for 2.16.0: twelve files, six generations each
     steps:
       - &checkout
         uses: actions/checkout@v4
@@ -68,6 +69,9 @@ jobs:
           start=$(date +%s)
           JACKET_GPU_ARCHS=$(echo "$ARCHS" | tr -d . | tr ';' ' ') ./build.sh "$V"
           echo "check took $(( ($(date +%s) - start) / 60 )) minutes"
+          echo "run $GITHUB_RUN_ID" > "$RUNNER_TEMP/checked"
+      - uses: actions/upload-artifact@v4   # passed: not again for these files
+        with: { name: "${{ needs.split.outputs.marker }}", path: "${{ runner.temp }}/checked", retention-days: 14, overwrite: true }
 
   split:
     # the generations two by two ("80 86", "89 90", "100 120"), one GPU code job each, side by side: all of them in
@@ -80,7 +84,8 @@ jobs:
       key: ${{ steps.a.outputs.key }}
       all: ${{ steps.a.outputs.all }}
       todo: ${{ steps.a.outputs.todo }}
-      saved: ${{ steps.a.outputs.saved }}   # how many groups an earlier run made
+      marker: ${{ steps.a.outputs.marker }}
+      checked: ${{ steps.a.outputs.checked }}   # the run whose check passed with these files, if any
     steps:
       - *checkout
       - uses: actions/checkout@v4   # with its history, for the key
@@ -93,19 +98,23 @@ jobs:
           cc=$(git -C sdk log -1 --format=%H -- bin clang include)
           key=$({ echo "$V $PY $ARCHS $cc"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
           echo "SDK $sdk, its compiler $cc, key $key"
-          all="["; todo="["; saved=0
+          marker="checked-$V-py$PY-$({ echo "$key"; cat check.txt clean_paths.sh test_clean_paths.sh; } | shasum -a 256 | cut -c1-16)"
+          checked=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker&per_page=10" \
+            -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          echo "check: ${checked:+passed in run }${checked:-to run}"
+          all="["; todo="["
           for g in $(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//; s/ /-/g'); do
             name="gpu-$V-py$PY-$g-$key"
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=10" \
               -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
-            if [ -n "$run" ]; then echo "$g: from run $run"; saved=$((saved + 1)); else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
+            if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"${g//-/ }\",\"name\":\"$g\"},"; fi
             all="$all{\"name\":\"$name\",\"run\":\"${run:-$GITHUB_RUN_ID}\"},"
           done
-          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "saved=$saved"; } >> "$GITHUB_OUTPUT"
+          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "marker=$marker"; echo "checked=$checked"; } >> "$GITHUB_OUTPUT"
 
   mac-ptx:
     needs: [split, check]
-    # check skipped: it passed when an earlier run made the GPU code that is saved
+    # check skipped: it passed in an earlier run with the same files
     if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && (needs.check.result == 'success' || needs.check.result == 'skipped') && needs.split.outputs.todo != '[]' }}
     strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.split.outputs.todo) }}" } }
     runs-on: macos-26   # Xcode 26: the macOS 15.5 SDK's TargetConditionals.h rejects the GPU side of a CUDA compile
