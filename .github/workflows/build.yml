@@ -9,7 +9,7 @@
 # generation, and clean_paths.sh on tiny wheels; a broken build stops there, in minutes, not hours in.
 # GPU code is kept (artifacts gpu-<version>-py<python>-<generations>-<key>, 3 days) and taken by a later run with the
 # same key: the build's files, the versions and the last SDK commit that changed its compiler. split pins the SDK's
-# commit for every job of the run.
+# commit for every job of the run (main, or sdk.txt's).
 # A run that GitHub left without a Mac runner for one job builds only what is missing the next time. The
 # check runs once per key too: when it passes it leaves a marker (artifact checked-<version>-py<python>-<key>), which
 # check.yml's runs leave as well.
@@ -46,7 +46,7 @@ jobs:
       - &sdk
         uses: actions/checkout@v4
         # the SDK is private: a read-only deploy key of sebula/jacket-sdk, in this repository's secrets
-        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+        with: { repository: sebula/jacket-sdk, ref: "${{ needs.split.outputs.sdk }}", path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
       - &python
         uses: actions/setup-python@v5
         with: { python-version: "${{ env.PY }}" }
@@ -93,6 +93,8 @@ jobs:
       - id: a
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
+          pin=$(sed 's/#.*//' sdk.txt | awk -v v="$V" -v py="$PY" '$1 == v && $2 == py { print $3 }')
+          [ -z "$pin" ] || git -C sdk checkout -q "$pin"   # sdk.txt
           sdk=$(git -C sdk rev-parse HEAD)
           # the key: the last SDK commit that changed what makes GPU code, not one to the forwarder or the tests
           cc=$(git -C sdk log -1 --format=%H -- bin clang include)
@@ -121,9 +123,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - *checkout
-      - &sdkpinned
-        uses: actions/checkout@v4
-        with: { repository: sebula/jacket-sdk, ref: "${{ needs.split.outputs.sdk }}", path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - *sdk
       - *python
       - &freedisk
         name: Free disk (Xcode versions not in use, Android SDK)
@@ -160,7 +160,7 @@ jobs:
     permissions: { contents: read, actions: read }
     steps:
       - *checkout
-      - *sdkpinned
+      - *sdk
       - *python
       - &gpucode
         name: GPU code of every group (this run's, or the earlier run's that made it)
@@ -191,7 +191,7 @@ jobs:
     permissions: { contents: read, actions: read }   # actions: the GPU code of an earlier run
     steps:
       - *checkout
-      - *sdkpinned
+      - *sdk
       - *python
       - *freedisk
       - *tools
