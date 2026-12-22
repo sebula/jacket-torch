@@ -133,12 +133,20 @@ jobs:
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
 
   again:
-    # a job that GitHub had no Mac runner for ends as cancelled: a new run then builds what still has no release
-    # (0.51.0 in run 50994636769). Not after a failed job, which would only fail again
+    # a job that GitHub had no Mac runner for: a new run then builds what still has no release (0.51.0 in runs
+    # 50994636769 and 50999057720). Such a job is "cancelled" and has no runner in the list of jobs, but needs.*.result
+    # doesn't say "cancelled" for it, so the list is read. Not after a job that really failed, which would only fail
+    # again (release fails when its wheel is missing: that one doesn't count)
     needs: [plan, mac-ptx, linux-cubin, mac, release]
-    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.plan.outputs.list != '[]' }}
     runs-on: ubuntu-latest
     permissions: { actions: write }
     steps:
-      - run: gh workflow run bnb.yml -R "$GITHUB_REPOSITORY" --ref main
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
+          norunner=$(jq -r '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .name' jobs.json)
+          failed=$(jq -r '.jobs[] | select((.conclusion == "failure" or .conclusion == "timed_out" or
+            (.conclusion == "cancelled" and (.runner_name // "") != "")) and (.name | startswith("release") | not)) | .name' jobs.json)
+          echo "no runner: ${norunner:-none}; failed: ${failed:-none}"
+          if [ -n "$norunner" ] && [ -z "$failed" ]; then gh workflow run bnb.yml -R "$GITHUB_REPOSITORY" --ref main; fi
