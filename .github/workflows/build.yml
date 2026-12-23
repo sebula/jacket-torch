@@ -7,9 +7,10 @@
 #                   be found (JACKET_CUBIN_REQUIRE), so nothing ships PTX only by accident
 # Before them, check: the patches, CMake's configure and the files that have broken before (check.txt) for every
 # generation, and clean_paths.sh on tiny wheels; a broken build stops there, in minutes, not hours in.
-# GPU code is kept (artifacts gpu-<version>-py<python>-<generations>-<key>, 3 days) and taken by a later run with the
-# same key: the build's files, the versions and the last SDK commit that changed its compiler. split pins the SDK's
-# commit for every job of the run (main, or sdk.txt's).
+# GPU code and machine code are kept (artifacts gpu-<version>-py3.13-<generations>-<key>, cubin-<version>-<key>, 14
+# days) and taken by a later run with the same key: the build's files, the torch version and the last SDK commit that
+# changed its compiler. Not the Python version: no CUDA file's command names Python (2.12.1 to 2.16.0), so one
+# Python's GPU code serves the others. split pins the SDK's commit for every job of the run (main, or sdk.txt's).
 # A run that GitHub left without a Mac runner for one job builds only what is missing the next time. The
 # check runs once per key too: when it passes it leaves a marker (artifact checked-<version>-py<python>-<key>), which
 # check.yml's runs leave as well.
@@ -88,6 +89,7 @@ jobs:
       all: ${{ steps.a.outputs.all }}
       todo: ${{ steps.a.outputs.todo }}
       marker: ${{ steps.a.outputs.marker }}
+      cubin: ${{ steps.a.outputs.cubin }}   # the run that made the machine code with this key, if any
       checked: ${{ steps.a.outputs.checked }}   # the run whose check passed with these files, if any
     steps:
       - *checkout
@@ -101,7 +103,8 @@ jobs:
           sdk=$(git -C sdk rev-parse HEAD)
           # the key: the last SDK commit that changed what makes GPU code, not one to the forwarder or the tests
           cc=$(git -C sdk log -1 --format=%H -- bin clang include)
-          key=$({ echo "$V $PY $ARCHS $cc"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
+          # "3.13" for every Python (the GPU code is the same), as in the keys of the code saved before
+          key=$({ echo "$V 3.13 $ARCHS $cc"; cat build.sh toolkit.txt; find patches -type f | LC_ALL=C sort | xargs cat; } | shasum -a 256 | cut -c1-16)
           echo "SDK $sdk, its compiler $cc, key $key"
           marker="checked-$V-py$PY-$({ echo "$key"; cat check.txt clean_paths.sh test_clean_paths.sh; } | shasum -a 256 | cut -c1-16)"
           checked=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker&per_page=10" \
@@ -109,13 +112,19 @@ jobs:
           echo "check: ${checked:+passed in run }${checked:-to run}"
           all="["; todo="["
           for g in $(echo "$ARCHS" | tr -d . | tr ';' '\n' | paste -d ' ' - - | sed 's/ *$//; s/ /-/g'); do
-            name="gpu-$V-py$PY-$g-$key"
+            name="gpu-$V-py3.13-$g-$key"
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=10" \
               -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
             if [ -n "$run" ]; then echo "$g: from run $run"; else echo "$g: to build"; todo="$todo{\"archs\":\"$(echo "${g//-/ }" | sed -E "$EXTRA")\",\"name\":\"$g\"},"; fi
             all="$all{\"name\":\"$name\",\"run\":\"${run:-$GITHUB_RUN_ID}\"},"
           done
-          { echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "marker=$marker"; echo "checked=$checked"; } >> "$GITHUB_OUTPUT"
+          cubin=""   # only with every group's GPU code there: the last job takes both
+          if [ "$todo" = "[" ]; then
+            cubin=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=cubin-$V-$key&per_page=10" \
+              -q '[.artifacts[] | select(.expired | not)][0].workflow_run.id // empty')
+          fi
+          echo "machine code: ${cubin:+from run }${cubin:-to make}"
+          { echo "cubin=$cubin"; echo "sdk=$sdk"; echo "key=$key"; echo "all=${all%,}]"; echo "todo=${todo%,}]"; echo "marker=$marker"; echo "checked=$checked"; } >> "$GITHUB_OUTPUT"
 
   mac-ptx:
     needs: [split, check]
@@ -152,12 +161,12 @@ jobs:
           ./build.sh "$V"
           echo "took $(( ($(date +%s) - start) / 60 )) minutes; $(ls "$JACKET_PTX_EXPORT" | grep -c '\.ptx$') PTX files"
       - uses: actions/upload-artifact@v4
-        with: { name: "gpu-${{ env.V }}-py${{ env.PY }}-${{ matrix.name }}-${{ needs.split.outputs.key }}", path: "${{ runner.temp }}/gpu", retention-days: 3 }
+        with: { name: "gpu-${{ env.V }}-py3.13-${{ matrix.name }}-${{ needs.split.outputs.key }}", path: "${{ runner.temp }}/gpu", retention-days: 14 }
 
   linux-cubin:
     needs: [split, mac-ptx]
     # mac-ptx skipped: every group came from an earlier run (or the check stopped the build: then todo isn't empty)
-    if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && (needs.mac-ptx.result == 'success' || (needs.mac-ptx.result == 'skipped' && needs.split.outputs.todo == '[]')) }}
+    if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && needs.split.outputs.cubin == '' && (needs.mac-ptx.result == 'success' || (needs.mac-ptx.result == 'skipped' && needs.split.outputs.todo == '[]')) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     permissions: { contents: read, actions: read }
@@ -184,11 +193,12 @@ jobs:
           for d in "$RUNNER_TEMP"/gpu/*/; do cp "$d"*.ptx "$d"*.args "$RUNNER_TEMP/ptx/"; done
           bash sdk/tools/ptx2cubin-store.sh "$RUNNER_TEMP/ptx" "$RUNNER_TEMP/cubin"
       - uses: actions/upload-artifact@v4
-        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin", retention-days: 3 }
+        with: { name: "cubin-${{ env.V }}-${{ needs.split.outputs.key }}", path: "${{ runner.temp }}/cubin", retention-days: 14 }
 
   mac:
-    needs: [split, linux-cubin]
-    if: ${{ !cancelled() && needs.linux-cubin.result == 'success' }}
+    needs: [split, check, linux-cubin]
+    # linux-cubin skipped: an earlier run made the machine code; the check must have passed all the same
+    if: ${{ !cancelled() && !inputs.check_only && needs.split.result == 'success' && (needs.check.result == 'success' || needs.check.result == 'skipped') && (needs.linux-cubin.result == 'success' || (needs.linux-cubin.result == 'skipped' && needs.split.outputs.cubin != '')) }}
     runs-on: macos-26
     timeout-minutes: 360
     permissions: { contents: read, actions: read }   # actions: the GPU code of an earlier run
@@ -198,8 +208,9 @@ jobs:
       - *python
       - *freedisk
       - *tools
-      - uses: actions/download-artifact@v4
-        with: { name: "cubin-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/cubin" }
+      - name: Machine code (this run's, or the earlier run's that made it)
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ needs.split.outputs.cubin || github.run_id }}", KEY: "${{ needs.split.outputs.key }}" }
+        run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n "cubin-$V-$KEY" -D "$RUNNER_TEMP/cubin"
       - *gpucode
       - name: Build (machine code from the store)
         env:
@@ -217,6 +228,13 @@ jobs:
           start=$(date +%s)
           ./build.sh "$V"
           echo "build took $(( ($(date +%s) - start) / 60 )) minutes"
+          # arm64 only, but PyTorch before 2.14 names the wheel after the runner's Python, a universal2 one
+          cd "$RUNNER_TEMP/work/dist"
+          for f in *_universal2.whl; do
+            [ -f "$f" ] || continue
+            python -m pip install -q wheel; t=${f##*-}; t=${t%.whl}
+            python -m wheel tags --remove --platform-tag "${t%universal2}arm64" "$f"
+          done
       - uses: actions/upload-artifact@v4
         with: { name: "torch-${{ env.V }}-py${{ env.PY }}", path: "${{ runner.temp }}/work/dist/*.whl" }
 

@@ -33,6 +33,11 @@ Needs Jacket with its CUDA libraries installed.
 torchvision the same way (`torchvision==0.29.2` gives `0.29.2+cu135`). From 0.29 one build works with every later
 torch (torch's stable ABI); before that each works with its one torch version, as PyTorch's own.
 
+## The card and the Mac's own GPU
+
+Both work in one build. With the card connected, `torch.backends.mps.is_available()` answers False, so programs that
+ask for the Mac's GPU before CUDA use the card. The `"mps"` device itself still works. `JACKET_MPS=1` brings PyTorch's
+own answer back; set it before the program starts, as PyTorch remembers the first answer.
 ## What's in a build
 
 PyTorch's own source at the release tag, built with the [Jacket SDK](https://github.com/sebula/jacket-sdk)'s nvcc,
