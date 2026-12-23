@@ -5,7 +5,7 @@ name: vision
 on:
   push:
     branches: [main]
-    paths: ["vision.sh", "vision_plan.py", "clean_paths.sh", ".github/workflows/vision.yml", ".github/workflows/vision-build.yml"]
+    paths: ["vision.sh", "vision_plan.py", "vision_again.txt", "clean_paths.sh", ".github/workflows/vision.yml", ".github/workflows/vision-build.yml"]
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:   # build.yml's release starts it for each new torch release

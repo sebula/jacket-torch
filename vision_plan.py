@@ -20,10 +20,16 @@ def get(url):
 
 def main():
     repo = os.environ.get("GITHUB_REPOSITORY", "sebula/jacket-torch")
+    # releases whose wheel is older than the time in vision_again.txt are built again, in place (a fix of ours)
+    again = {}
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vision_again.txt")) as f:
+        for l in f:
+            if w := l.split("#")[0].split(): again[w[0]] = w[1]
+    old = lambda r: r["tag_name"] in again and all(a["updated_at"] < again[r["tag_name"]] for a in r["assets"])
     tags, page = [], 1
     while True:
         rs = get(f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}")
-        tags += [r["tag_name"] for r in rs if any(a["name"].endswith(".whl") for a in r["assets"])]
+        tags += [r["tag_name"] for r in rs if any(a["name"].endswith(".whl") for a in r["assets"]) and not old(r)]
         if len(rs) < 100: break
         page += 1
     torch = {}   # python ("313") -> [torch versions]

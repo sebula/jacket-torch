@@ -1,0 +1,2 @@
+# torchvision releases to build again: <release> <time, UTC>: built again while its wheel is older than that
+vision-v0.29.2-py313 2026-12-23T13:12:22Z   # JPEGs on the card (nvJPEG)

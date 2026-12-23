@@ -55,3 +55,19 @@ jobs:
           gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --target "$GITHUB_SHA" --latest=false --title "Triton ${{ matrix.b.v }} for the Mac (Python ${{ matrix.b.p }})" \
             --notes "Triton ${{ matrix.b.v }} built for Apple silicon Macs with an NVIDIA card. Needs Jacket with its CUDA libraries installed. Triton is MIT-licensed; nothing of NVIDIA's is in the wheel."
           gh release upload "$T" "$RUNNER_TEMP"/work/out/*.whl --clobber
+
+  again:
+    # GitHub had no Mac runner for the build: a new run (as vision.yml's), not after one that really failed
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.list != '[]' }}
+    runs-on: ubuntu-latest
+    permissions: { actions: write }
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
+          norunner=$(jq -r '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .name' jobs.json)
+          failed=$(jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or
+            (.conclusion == "cancelled" and (.runner_name // "") != "")) | .name' jobs.json)
+          echo "no runner: ${norunner:-none}; failed: ${failed:-none}"
+          if [ -n "$norunner" ] && [ -z "$failed" ]; then gh workflow run triton.yml -R "$GITHUB_REPOSITORY" --ref main; fi

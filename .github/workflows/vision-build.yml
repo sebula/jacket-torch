@@ -35,7 +35,7 @@ jobs:
       - &tools
         name: Tools
         run: |
-          brew install llvm ninja
+          brew install llvm ninja jpeg-turbo libpng webp
           python -m pip install -q -U pip
       - name: Build (PTX saved)
         env:

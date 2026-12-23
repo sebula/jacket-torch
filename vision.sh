@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build torchvision for Apple silicon Macs with an NVIDIA card: its own operations (NMS, RoI align, ...) for CUDA
 # next to the Mac's (MPS, CPU), against our torch of the same line, with the Jacket SDK's nvcc. torchvision's own
-# source at its tag; one change to its setup.py (below). Image reading and writing (JPEG, PNG, WebP) is taken as
-# built from torchvision's own Mac wheel on PyPI: the same code, with the libraries it bundles.
+# source at its tag; one change to its setup.py (below). Its image library is built here too, for JPEGs on the card
+# (nvJPEG), on the JPEG, PNG and WebP libraries that torchvision's own Mac wheel on PyPI bundles, taken as they are.
 #
 #   JACKET_SDK=~/src/sdk ./vision.sh 0.29.2 2.14.1 [exact]
 #
@@ -39,6 +39,13 @@ if [ ! -f "$W/toolkit/.done" ]; then
   touch "$W/toolkit/.done"
 fi
 export CUDA_PATH=$W/toolkit/nvidia/cu13
+# nvJPEG, which torchvision alone uses (toolkit.txt is torch's: a change there builds every torch again)
+if [ ! -f "$CUDA_PATH/include/nvjpeg.h" ]; then
+  mkdir -p "$W/nvjpeg-dl"
+  "$PY" -m pip download -q --no-deps --only-binary=:all: --platform manylinux2014_aarch64 --python-version 3.12 nvidia-nvjpeg==13.3.3.94 -d "$W/nvjpeg-dl"
+  unzip -qo "$W"/nvjpeg-dl/nvidia_nvjpeg-*.whl 'nvidia/*' -d "$W/toolkit"
+  [ -f "$CUDA_PATH/include/nvjpeg.h" ] || { echo "nvJPEG is not where the toolkit is"; exit 1; }
+fi
 
 # 2. torchvision's own Mac wheel from PyPI: its image library as built, and the macOS version it is built for
 mkdir -p "$W/pypi"
@@ -96,8 +103,8 @@ export CC="$W/cc/cc" CXX="$W/cc/c++"
 export LDSHARED="$W/cc/c++ -bundle -undefined dynamic_lookup"
 export LDCXXSHARED=$LDSHARED
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.6;8.9;12.0}
-export FORCE_CUDA=1 FORCE_MPS=1 TORCHVISION_USE_PNG=0 TORCHVISION_USE_JPEG=0 TORCHVISION_USE_WEBP=0 \
-  TORCHVISION_USE_NVJPEG=0 TORCHVISION_USE_FFMPEG=0 TORCHVISION_USE_VIDEO_CODEC=0
+export FORCE_CUDA=1 FORCE_MPS=1 TORCHVISION_USE_PNG=1 TORCHVISION_USE_JPEG=1 TORCHVISION_USE_WEBP=1 \
+  TORCHVISION_USE_NVJPEG=1 TORCHVISION_USE_FFMPEG=0 TORCHVISION_USE_VIDEO_CODEC=0
 export BUILD_VERSION=$VV+$TAG
 [ "$PIN" = exact ] && export PYTORCH_VERSION=$TV
 export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
@@ -105,18 +112,36 @@ export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
 # ("reference to __host__ function '__assert_rtn' in __host__ __device__ function"); torchvision reads NVCC_FLAGS
 export NVCC_FLAGS="${NVCC_FLAGS:+$NVCC_FLAGS }-DNDEBUG"
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder
+# the image libraries: linked with the ones in torchvision's own wheel (they ship); headers of the same interfaces
+# from Homebrew (jpeg-turbo with libjpeg 8's, libpng 1.6, WebP), used for compiling only
+rm -rf "$W/theirs" "$W/img"; mkdir -p "$W/theirs" "$W/img/include" "$W/img/lib" "$W/img/bin"
+"$VENV/bin/python" -m wheel unpack -d "$W/theirs" "$THEIRS" >/dev/null
+T=$(ls -d "$W"/theirs/torchvision-*/torchvision)
+for l in jpeg png webp; do
+  f=$(find "$T/.dylibs" -name "lib$l.[0-9]*.dylib" -o -name "lib${l}16.*dylib" | head -1)
+  [ -n "$f" ] || { echo "no lib$l in $THEIRS"; exit 1; }
+  ln -s "$f" "$W/img/lib/lib$l.dylib"
+done
+for p in jpeg-turbo libpng webp; do
+  d=$(brew --prefix "$p")/include; [ -d "$d" ] || { echo "no headers of $p: brew install $p"; exit 1; }
+  for h in "$d"/*; do ln -sf "$h" "$W/img/include/"; done
+done
+printf '#!/bin/sh\ncase "$1" in --version) echo 1.6.0 ;; --I_opts) echo "-I%s" ;; --libdir) echo "%s" ;; esac\n' "$W/img/include" "$W/img/lib" > "$W/img/bin/libpng-config"
+chmod +x "$W/img/bin/libpng-config"
+export PATH=$W/img/bin:$PATH BUILD_PREFIX=$W/img
 rm -rf "$W/vision-out"; mkdir -p "$W/vision-out"
 (cd "$SRC" && rm -rf build && "$VENV/bin/pip" wheel --no-build-isolation --no-deps -v . -w "$W/vision-out")
 
-# 6. the image library and what it bundles, from torchvision's own wheel, in place of ours (built without them)
-rm -rf "$W/ours" "$W/theirs"; mkdir -p "$W/ours" "$W/theirs" "$W/dist"
+# 6. what the image library was linked with goes in beside it (clean_paths.sh makes the links relative)
+rm -rf "$W/ours"; mkdir -p "$W/ours" "$W/dist"
 "$VENV/bin/python" -m wheel unpack -d "$W/ours" "$W"/vision-out/torchvision-*.whl >/dev/null
-"$VENV/bin/python" -m wheel unpack -d "$W/theirs" "$THEIRS" >/dev/null
-O=$(ls -d "$W"/ours/torchvision-*/torchvision); T=$(ls -d "$W"/theirs/torchvision-*/torchvision)
-rm -f "$O"/image*.so
-cp -p "$T"/image*.so "$O/"
-[ -d "$T/.dylibs" ] && { rm -rf "$O/.dylibs"; cp -Rp "$T/.dylibs" "$O/.dylibs"; }
+O=$(ls -d "$W"/ours/torchvision-*/torchvision)
+rm -rf "$O/.dylibs"; cp -Rp "$T/.dylibs" "$O/.dylibs"
 ls "$O"/*.so
+for l in libjpeg libpng libwebp; do
+  otool -L "$O"/image*.so | grep -q "$l" || { echo "the image library was built without $l"; exit 1; }
+done
+nm "$O"/image*.so | grep -q nvjpegCreateEx || { echo "the image library was built without nvJPEG"; exit 1; }
 rm -f "$W"/dist/torchvision-*.whl
 "$VENV/bin/python" -m wheel pack -d "$W/dist" "$(dirname "$O")" >/dev/null
 for f in "$W"/dist/torchvision-*.whl; do sh "$HERE/clean_paths.sh" "$f" "$VENV/bin/python"; done
