@@ -4,7 +4,7 @@
 # A time after the pair: built again when its released wheel is older, which stays until the new one replaces it.
 # Each for the RTX and RTX PRO cards (8.6, 8.9, 12.0: build.sh); the data-center cards come later.
 2.12.1 3.13   # ComfyUI 0.47.1
-2.14.1 3.13 2026-12-23T06:26:00Z   # Unsloth; again: kthvalue of 8-byte types and expandable_segments (patches/shared_align.py, nvml_absent.py)
+2.14.1 3.13 2026-12-23T06:26:00Z   # Unsloth; again: kthvalue of 8-byte types, expandable_segments, torch.compile (patches/shared_align.py, nvml_absent.py, both_gpus.py)
 2.16.0 3.13   # no app needs it yet (2026-12-22)
 2.15.0 3.13
 2.13.0 3.13

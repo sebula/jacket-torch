@@ -4,6 +4,8 @@
     stops with "Cannot have both MPS and cuda". Here it is CUDA when a card is there, else MPS.
   - aten/src/ATen/native/Copy.cpp: a copy between the two went to MPS's copy, which knows MPS and CPU only
     (wrong values one way, an assert the other). Here it goes through the CPU.
+  - torch/_inductor/utils.py: torch.compile stops with "Expected at most 1 available GPU type" (a bare assert before
+    2.14). Here it is CUDA when a card is there. 2.15 on asks for "the accelerator" itself, which is that already.
 usage: both_gpus.py <pytorch source>"""
 import sys
 
@@ -37,5 +39,12 @@ edit("aten/src/ATen/native/Copy.cpp", """\
     return self.copy_(src.cpu(), false);
   }
   if (self.device().type() == at::kMPS || src.device().type() == at::kMPS) {
+""")
+types = "    avail_gpus = [x for x in GPU_TYPES if getattr(torch, x).is_available()]\n"
+inductor = open(f"{src}/torch/_inductor/utils.py").read()
+if "acc.type in avail_gpus" not in inductor:   # 2.15 on: right already
+    edit("torch/_inductor/utils.py", types, types + """\
+    if "cuda" in avail_gpus:  # Jacket: CUDA and MPS in one build
+        return "cuda"
 """)
 print("both GPUs: patched")
