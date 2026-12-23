@@ -31,7 +31,8 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           newest=$(curl -fsSL https://pypi.org/pypi/torch/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
-          { sed 's/#.*//' versions.txt; echo "$newest 3.13"; echo "$newest 3.12"; } | awk 'NF == 2 && !seen[$1" "$2]++' > want
+          { sed 's/#.*//' versions.txt; echo "$newest 3.13"; echo "$newest 3.12"; } | awk 'NF >= 2 && !seen[$1" "$2]++ { print $1, $2 }' > want
+          sed 's/#.*//' versions.txt | awk 'NF == 3' > again   # built again when the released wheel is older than this
           # one.yml's pair while its run is going
           one=""
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/one.yml/runs?per_page=1" -q '.workflow_runs[0].status // "completed"')" != completed ]; then
@@ -49,7 +50,12 @@ jobs:
           echo "one.yml is building: ${one:-nothing}; failed at this commit: $(tr '\n' ';' < failed)"
           pick=""
           while read -r v py; do
-            if gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "$v $py: released"; continue; fi
+            if made=$(gh release view "v$v-py${py/./}" -R "$GITHUB_REPOSITORY" --json assets \
+              -q '[.assets[] | select(.name | endswith(".whl")) | .updatedAt] | max // ""' 2>/dev/null); then
+              since=$(awk -v v="$v" -v py="$py" '$1 == v && $2 == py { print $3 }' again)
+              if [ -z "$since" ] || [[ ! "$made" < "$since" ]]; then echo "$v $py: released"; continue; fi
+              echo "$v $py: its wheel is from $made, wanted after $since"
+            fi
             if [ "$v $py" = "$one" ]; then echo "$v $py: one.yml builds it"; continue; fi
             if grep -qx "$v $py" failed; then echo "$v $py: failed at this commit, passed over"; continue; fi
             if [ -z "$pick" ]; then pick="$v $py"; echo "$v $py: to build now"; else echo "$v $py: waits"; fi

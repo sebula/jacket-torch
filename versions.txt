@@ -1,9 +1,10 @@
 # torch and Python versions to build, one pair per line, in this order, one at a time; each is built once, as the
 # release v<torch>-py<python> (versions.yml skips pairs released already). PyTorch's newest version is added for
 # 3.12 and 3.13 at the end (checked every hour).
+# A time after the pair: built again when its released wheel is older, which stays until the new one replaces it.
 # Each for the RTX and RTX PRO cards (8.6, 8.9, 12.0: build.sh); the data-center cards come later.
-2.14.1 3.13   # Unsloth; again: its first release (deleted) was built before jacket-sdk 0725299, kernels missing on the card
 2.12.1 3.13   # ComfyUI 0.47.1
+2.14.1 3.13 2026-12-23T06:26:00Z   # Unsloth; again: kthvalue of 8-byte types and expandable_segments (patches/shared_align.py, nvml_absent.py)
 2.16.0 3.13   # no app needs it yet (2026-12-22)
 2.15.0 3.13
 2.13.0 3.13

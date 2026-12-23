@@ -1,12 +1,9 @@
 # build.yml's check job alone (patches, configure, the files that broke before, clean_paths.sh on tiny wheels), for
-# each torch version in versions.txt still to be released, when something the check covers changes: an error
-# shows up in minutes, for every version, before its long build starts. One at a time: Mac runners are few.
+# each torch version in versions.txt still to be released. By hand only: every version's own run starts with the same
+# check (a pass here is remembered there), and on each push these took Mac runners from the version being built.
 name: check
 
 on:
-  push:
-    branches: [main]
-    paths: ["build.sh", "check.txt", "clean_paths.sh", "test_clean_paths.sh", "toolkit.txt", "patches/**", ".github/workflows/check.yml"]
   workflow_dispatch:
 
 concurrency: { group: check, cancel-in-progress: true }
@@ -28,7 +25,7 @@ jobs:
             [ "$v" = "$first" ] && continue
             case "$list" in *"\"$v\""*) continue ;; esac
             echo "$v (Python $py)"; list="$list{\"version\":\"$v\",\"python\":\"$py\"},"
-          done < <(sed 's/#.*//' versions.txt | awk 'NF == 2')
+          done < <(sed 's/#.*//' versions.txt | awk 'NF >= 2 { print $1, $2 }')
           echo "list=${list%,}]" >> "$GITHUB_OUTPUT"
 
   check:

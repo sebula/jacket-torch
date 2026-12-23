@@ -16,3 +16,7 @@ aten/src/ATen/native/cuda/MixedDtypesLinear.cu
 # flash-attention (2.12.1's backward pass, the same run)
 third_party/flash-attention/csrc/flash_attn/src/flash_bwd_hdim128_bf16_sm80.cu
 third_party/flash-attention/csrc/flash_attn/src/flash_fwd_hdim128_bf16_sm80.cu
+# changed by patches/nvml_absent.py and patches/shared_align.py
+c10/cuda/PeerToPeerAccess.cpp
+aten/src/ATen/native/cuda/Sorting.cu
+aten/src/ATen/native/cuda/TensorTopK.cu

@@ -66,6 +66,8 @@ if [ ! -d "$SRC" ]; then
   [ -f "$PATCHES/cutlass.patch" ] && git -C "$SRC/third_party/cutlass" apply "$PATCHES/cutlass.patch"
   "$PY" -I "$HERE/patches/both_gpus.py" "$SRC"   # CUDA and MPS in one build (every version)
   "$PY" -I "$HERE/patches/template_kw.py" "$SRC" # lines clang rejects and nvcc does not
+  "$PY" -I "$HERE/patches/shared_align.py" "$SRC" # shared memory used for bigger types than it is declared for
+  "$PY" -I "$HERE/patches/nvml_absent.py" "$SRC" # no NVML on a Mac
 fi
 VENV=$W/venv-$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')
 [ -d "$VENV" ] || { "$PY" -m venv "$VENV"; "$VENV/bin/pip" install -q -r "$SRC/requirements-build.txt"; }
@@ -148,6 +150,8 @@ if [ -n "${JACKET_CHECK:-}${JACKET_PTX_ONLY:-}" ]; then
   objs=()
   for f in $(awk 'NF && !seen[$0]++' "$W/check-files"); do
     o=$(grep -F "/$f.o" "$W/targets" | grep -E "(/__/|/)$f\.o\$" | head -1 || true)
+    # c10's files: c10/cuda/CMakeFiles/c10_cuda.dir/<file>
+    [ -n "$o" ] || o=$(grep -E "^$(dirname "$f")/CMakeFiles/[^/]+\.dir/$(basename "$f")\.o\$" "$W/targets" | head -1 || true)
     if [ -n "$o" ]; then echo "check: $f"; objs+=("$o"); else echo "check: $f not in this build, skipped"; fi
   done
   [ ${#objs[@]} -gt 0 ] || { echo "no check file is in this build"; exit 1; }
