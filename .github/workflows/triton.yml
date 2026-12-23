@@ -3,7 +3,10 @@
 name: triton
 
 on:
-  workflow_dispatch:   # by hand only: Mac runners are few, and torch's builds need them
+  push:
+    branches: [main]
+    paths: ["triton.sh", "triton.txt", "triton/**", ".github/workflows/triton.yml"]
+  workflow_dispatch:
 
 concurrency: { group: triton, cancel-in-progress: false }
 
