@@ -20,3 +20,6 @@ third_party/flash-attention/csrc/flash_attn/src/flash_fwd_hdim128_bf16_sm80.cu
 c10/cuda/PeerToPeerAccess.cpp
 aten/src/ATen/native/cuda/Sorting.cu
 aten/src/ATen/native/cuda/TensorTopK.cu
+# changed by patches/both_autograd.py
+torch/csrc/autograd/engine.cpp
+torch/csrc/autograd/input_buffer.cpp

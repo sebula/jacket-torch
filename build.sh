@@ -65,6 +65,7 @@ if [ ! -d "$SRC" ]; then
   git -C "$SRC" apply "$PATCHES/pytorch.patch"
   [ -f "$PATCHES/cutlass.patch" ] && git -C "$SRC/third_party/cutlass" apply "$PATCHES/cutlass.patch"
   "$PY" -I "$HERE/patches/both_gpus.py" "$SRC"   # CUDA and MPS in one build (every version)
+  "$PY" -I "$HERE/patches/both_autograd.py" "$SRC" # the same: gradients on MPS, and which GPU programs pick
   "$PY" -I "$HERE/patches/template_kw.py" "$SRC" # lines clang rejects and nvcc does not
   "$PY" -I "$HERE/patches/shared_align.py" "$SRC" # shared memory used for bigger types than it is declared for
   "$PY" -I "$HERE/patches/nvml_absent.py" "$SRC" # no NVML on a Mac
