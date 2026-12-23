@@ -1,0 +1,54 @@
+# Triton for the Mac (triton.sh): each line of triton.txt built once, as release triton-v<version>-py<python>, which
+# the pip index lists. One step on a Mac: its kernels are PTX, compiled by NVIDIA's driver where they run.
+name: triton
+
+on:
+  workflow_dispatch:   # by hand only: Mac runners are few, and torch's builds need them
+
+concurrency: { group: triton, cancel-in-progress: false }
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { list: "${{ steps.p.outputs.list }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          list='[]'
+          while read -r v p _; do
+            gh release view "triton-v$v-py${p/./}" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null | grep -q '\.whl$' ||
+              list=$(jq -c --arg v "$v" --arg p "$p" '. + [{v: $v, p: $p}]' <<< "$list")
+          done < <(sed 's/#.*//' triton.txt | awk 'NF >= 2')
+          echo "$list"; echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.list != '[]'
+    strategy:
+      fail-fast: false
+      matrix: { b: "${{ fromJSON(needs.plan.outputs.list) }}" }
+    runs-on: macos-26
+    timeout-minutes: 350
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.b.p }}" }
+      - name: Build
+        env: { JACKET_SDK: "${{ github.workspace }}/sdk", PYTHON: python, WORK: "${{ runner.temp }}/work" }
+        run: ./triton.sh "${{ matrix.b.v }}"
+      - name: The wheel installs and Triton starts (no card here)
+        run: |
+          python -m venv "$RUNNER_TEMP/t"; "$RUNNER_TEMP/t/bin/pip" install -q "$RUNNER_TEMP"/work/out/*.whl
+          "$RUNNER_TEMP/t/bin/python" -c "import triton; print(triton.__version__)"
+      - name: Release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          T="triton-v${{ matrix.b.v }}-py$(tr -d . <<< '${{ matrix.b.p }}')"
+          gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --target "$GITHUB_SHA" --latest=false --title "Triton ${{ matrix.b.v }} for the Mac (Python ${{ matrix.b.p }})" \
+            --notes "Triton ${{ matrix.b.v }} built for Apple silicon Macs with an NVIDIA card. Needs Jacket with its CUDA libraries installed. Triton is MIT-licensed; nothing of NVIDIA's is in the wheel."
+          gh release upload "$T" "$RUNNER_TEMP"/work/out/*.whl --clobber

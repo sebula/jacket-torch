@@ -1,0 +1,2 @@
+# Triton versions to build, one per line: <version> <python>. A line is built once (its release exists after).
+3.9.0 3.13

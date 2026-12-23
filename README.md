@@ -3,7 +3,8 @@
 Builds of PyTorch for Apple silicon Macs with an NVIDIA eGPU: CUDA runs here, through
 [Jacket](https://getjacket.app). Also torchvision, for each of our torch releases (its own operations for CUDA next
 to the Mac's: `vision.sh`, releases `vision-v<version>-py<python>`) and bitsandbytes with its CUDA library (`bnb.sh`,
-releases `bitsandbytes-v<version>`); torchaudio and triton later.
+releases `bitsandbytes-v<version>`) and Triton, which `torch.compile` and Unsloth write GPU code with (`triton.sh`,
+releases `triton-v<version>-py<python>`); torchaudio later.
 
 ## Install
 
