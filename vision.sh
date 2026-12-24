@@ -1,8 +1,9 @@
 #!/bin/bash
 # Build torchvision for Apple silicon Macs with an NVIDIA card: its own operations (NMS, RoI align, ...) for CUDA
 # next to the Mac's (MPS, CPU), against our torch of the same line, with the Jacket SDK's nvcc. torchvision's own
-# source at its tag; one change to its setup.py (below). Its image library is built here too, for JPEGs on the card
-# (nvJPEG), on the JPEG, PNG and WebP libraries that torchvision's own Mac wheel on PyPI bundles, taken as they are.
+# source at its tag; one change to its setup.py, one to nms_kernel.cu (below). Its image library is built here too,
+# for JPEGs on the card (nvJPEG), on the JPEG, PNG and WebP libraries that torchvision's own Mac wheel on PyPI
+# bundles, taken as they are.
 #
 #   JACKET_SDK=~/src/sdk ./vision.sh 0.29.2 2.14.1 [exact]
 #
@@ -82,6 +83,14 @@ p = sys.argv[1]; s = open(p).read()
 a = "        sources += cuda_sources\n"
 assert s.count(a) == 1 and "mps_sources" in s, "setup.py changed: look at how it picks ops/mps and ops/cuda"
 open(p, "w").write(s.replace(a, a + "        sources += mps_sources  # Jacket: the Mac's GPU too\n"))
+# before 0.29: a plain min() in the Mac side's code of nms_kernel.cu, which nvcc has and clang doesn't (0.27.1,
+# vision.yml run 37); torchvision wrote std::min there itself in 0.29
+import pathlib
+n = pathlib.Path(p).parent / "torchvision/csrc/ops/cuda/nms_kernel.cu"; s = n.read_text()
+a = "\n      min(col_blocks, threadsPerBlock),\n"
+if a in s:
+    assert s.count(a) == 1
+    n.write_text("#include <algorithm>\n" + s.replace(a, a.replace("min(", "std::min(")))
 PYEOF
 fi
 
