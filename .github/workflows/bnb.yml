@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v4
       - &sdk
         uses: actions/checkout@v4
-        with: { repository: sebula/jacket-sdk, ref: main, path: sdk, ssh-key: "${{ secrets.SDK_DEPLOY_KEY }}" }
+        with: { repository: sebula/jacket-sdk, ref: main, path: sdk }
       - &python
         uses: actions/setup-python@v5
         with: { python-version: "3.13" }
