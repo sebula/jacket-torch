@@ -60,10 +60,14 @@ sub("third_party/nvidia/backend/compiler.py", ("import subprocess\n", "import su
             if path:
                 extern_libs['libdevice'] = path"""),
     ("def get_ptxas(", '''def mac_libdevice():
-    """NVIDIA's math library for GPU code, which this wheel does not carry: from Jacket's CUDA libraries (beside
-    the runtime that runs the kernels), or a toolkit's usual place. None when there is none."""
+    """NVIDIA's math library for GPU code, which this wheel does not carry: from Jacket's CUDA libraries, looked
+    for as Jacket's forwarder does (JACKET_ROOT, beside the runtime that runs the kernels, the user's own Jacket
+    folder), or a toolkit's usual place. None when there is none."""
     here = os.path.dirname(os.path.realpath(os.path.join(os.path.dirname(__file__), "libjacket-forward.dylib")))
-    for root in (here + "/root", "/Library/Application Support/Jacket/runtime/root", ""):
+    jacket = "/Library/Application Support/Jacket/runtime/root"
+    for root in (os.environ.get("JACKET_ROOT"), here + "/root", os.path.expanduser("~") + jacket, jacket, ""):
+        if root is None:
+            continue
         path = root + "/usr/local/cuda/nvvm/libdevice/libdevice.10.bc"
         if os.path.exists(path):
             return path
