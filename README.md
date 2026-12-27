@@ -50,7 +50,7 @@ plus small patches where clang or macOS differ (`patches/<version>/`):
 Built as PyTorch's own CUDA 13 wheels are (cuDNN 9.26, cuSPARSELt 0.8.1, the profiler), less what needs several
 cards or Linux servers: NCCL and distributed training, NVSHMEM, GPUDirect Storage.
 
-Tested on an RTX 5060 (Blackwell) with Python 3.13: training, fp64/fp32/fp16/bf16/int8/fp8/NVFP4/int4 matrix
+What runs on the card: training, fp64/fp32/fp16/bf16/int8/fp8/NVFP4/int4 matrix
 multiply, flash and memory-efficient attention forward and backward, convolution, batch norm and LSTM (cuDNN),
 2:4 sparse matrix multiply (cuSPARSELt), the profiler with GPU kernel times, cuFFT, cuSOLVER, cuSPARSE, cuRAND.
 
@@ -61,8 +61,7 @@ JACKET_SDK=~/src/sdk PYTHON=python3.13 ./build.sh 2.15.0
 ```
 
 `build.sh` downloads NVIDIA's CUDA toolkit wheels from PyPI (`toolkit.txt`) and PyTorch's source, applies the
-patches and builds a wheel into `work/dist`. A full build takes about half an hour per GPU generation on an
-M-series Mac.
+patches and builds a wheel into `work/dist`. A full build takes hours.
 
 ## Licence
 
