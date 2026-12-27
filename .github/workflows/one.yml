@@ -1,5 +1,6 @@
 # Builds one torch and Python pair now: the one in one.txt's last line, when a push changes that file. For a pair
 # that must not wait for versions.yml's list (or failed there and is fixed), without starting the whole list again.
+# "trial" after the pair: built, not released (the wheel is the run's artifact), to try it on a card first.
 # GPU code an earlier run made with the same build files is taken from it (build.yml), not built again.
 name: one
 
@@ -14,18 +15,19 @@ concurrency: { group: one, cancel-in-progress: true }
 jobs:
   pick:
     runs-on: ubuntu-latest
-    outputs: { version: "${{ steps.p.outputs.version }}", python: "${{ steps.p.outputs.python }}" }
+    outputs: { version: "${{ steps.p.outputs.version }}", python: "${{ steps.p.outputs.python }}", publish: "${{ steps.p.outputs.publish }}" }
     steps:
       - uses: actions/checkout@v5
       - id: p
         run: |
-          read -r v py _ < <(sed 's/#.*//' one.txt | awk 'NF >= 2' | tail -1)
+          read -r v py how _ < <(sed 's/#.*//' one.txt | awk 'NF >= 2' | tail -1)
           echo "version=$v" >> "$GITHUB_OUTPUT"; echo "python=$py" >> "$GITHUB_OUTPUT"
+          if [ "$how" = trial ]; then echo "publish=false"; else echo "publish=true"; fi >> "$GITHUB_OUTPUT"
 
   build:
     needs: pick
     if: needs.pick.outputs.version != ''
     permissions: { contents: write, actions: write }   # build.yml's jobs ask for it (an earlier run's GPU code; its release starts vision.yml)
     uses: ./.github/workflows/build.yml
-    with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}" }
+    with: { version: "${{ needs.pick.outputs.version }}", python: "${{ needs.pick.outputs.python }}", publish: "${{ needs.pick.outputs.publish == 'true' }}" }
     secrets: inherit

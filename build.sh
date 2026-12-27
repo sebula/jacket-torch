@@ -69,6 +69,8 @@ if [ ! -d "$SRC" ]; then
   "$PY" -I "$HERE/patches/template_kw.py" "$SRC" # lines clang rejects and nvcc does not
   "$PY" -I "$HERE/patches/shared_align.py" "$SRC" # shared memory used for bigger types than it is declared for
   "$PY" -I "$HERE/patches/nvml_absent.py" "$SRC" # no NVML on a Mac
+  "$PY" -I "$HERE/patches/distributed.py" "$SRC" # torch.distributed with CUDA: PyTorch has it on Linux only
+  "$PY" -I "$HERE/patches/tensorpipe_cuda.py" "$SRC" # its RPC finds the driver
 fi
 VENV=$W/venv-$("$PY" -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')
 [ -d "$VENV" ] || { "$PY" -m venv "$VENV"; "$VENV/bin/pip" install -q -r "$SRC/requirements-build.txt"; }
@@ -95,12 +97,14 @@ export CUDA_TOOLKIT_ROOT=$VIEW CUDA_BIN_PATH=$VIEW CUDNN_ROOT=$VIEW CUDNN_INCLUD
 # Blackwell. The SDK can do 8.0, 9.0 and 10.0 too (A100, H100, B200): data-center cards, later (half the build time)
 export TORCH_CUDA_ARCH_LIST=${ARCHS:-8.6;8.9;12.0}
 # as PyTorch's own CUDA 13 wheels, less what needs several cards or Linux servers (NCCL, NVSHMEM, cuFile) and
-# cuDSS (not in PyTorch's CUDA 13 wheels either). MPS stays on, so the Apple GPU works next to the card.
+# cuDSS (not in PyTorch's CUDA 13 wheels either). torch.distributed as in PyTorch's own Mac wheels (gloo, and
+# TensorPipe for its RPC), here with the card too: programs import it without asking (transformers with torchao
+# failed). MPS stays on, so the Apple GPU works next to the card.
 # MSLK off (USE_FBGEMM_GENAI=0, here before, is read by no version built here): 57 files of 4-bit and MX matrix
 # products that PyTorch runs on generation 10.x only, NVIDIA's data-center cards. PyTorch turns it on by itself when
 # 10.0 is in the list; clang rejects its code (54 files, after 3 hours: 2.16.0, run 50994636632).
 export USE_CUDA=1 USE_FLASH_ATTENTION=1 USE_MEM_EFF_ATTENTION=1 USE_CUDNN=1 USE_CUSPARSELT=1 USE_KINETO=1 \
-  USE_CUDSS=0 USE_NCCL=0 USE_DISTRIBUTED=0 USE_CUFILE=0 \
+  USE_CUDSS=0 USE_NCCL=0 USE_DISTRIBUTED=1 USE_GLOO=1 USE_TENSORPIPE=1 USE_MPI=0 USE_CUFILE=0 \
   USE_MSLK=0 USE_MPS=1 USE_XPU=0 USE_ROCM=0 BUILD_TEST=0
 export MAX_JOBS=${MAX_JOBS:-$(sysctl -n hw.ncpu)}
 export JACKET_CC_SDK_RPATH=0   # what ships looks only where Jacket installs the forwarder

@@ -24,11 +24,13 @@ on:
       python: { type: string, required: true }
       archs: { type: string, default: "8.6;8.9;12.0" }   # as build.sh, which says why
       check_only: { type: boolean, default: false }   # the check job alone (check.yml)
+      publish: { type: boolean, default: true }   # false: the wheel stays the run's artifact, to try on a card first
   workflow_dispatch:
     inputs:
       version: { description: "PyTorch version", default: "2.14.1" }
       archs: { description: "GPU generations (TORCH_CUDA_ARCH_LIST)", default: "8.6;8.9;12.0" }
       python: { description: "Python version", default: "3.13" }
+      publish: { type: boolean, description: "Release the wheel (else it stays the run's artifact)", default: true }
 
 env:
   V: ${{ inputs.version || '2.14.1' }}
@@ -241,7 +243,7 @@ jobs:
     # the wheel with machine code, as a release of this repository: the pip index (sebula/jacket-pip) lists every
     # release's wheels within the hour
     needs: mac
-    if: ${{ !cancelled() && needs.mac.result == 'success' }}
+    if: ${{ !cancelled() && needs.mac.result == 'success' && inputs.publish != false }}
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: write }   # actions: start vision.yml for the new release
     steps:

@@ -23,3 +23,13 @@ aten/src/ATen/native/cuda/TensorTopK.cu
 # changed by patches/both_autograd.py
 torch/csrc/autograd/engine.cpp
 torch/csrc/autograd/input_buffer.cpp
+# changed by patches/distributed.py, and torch.distributed's other GPU files (built here since 2026-12-27)
+torch/csrc/distributed/c10d/symm_mem/CUDASymmetricMemory.cu
+torch/csrc/distributed/c10d/symm_mem/CUDASymmetricMemoryOps.cu
+torch/csrc/distributed/c10d/symm_mem/intra_node_comm.cu
+torch/csrc/distributed/c10d/symm_mem/intra_node_comm.cpp
+torch/csrc/distributed/c10d/cuda/StreamBlock.cu
+torch/csrc/distributed/c10d/cuda/AsyncMM.cu
+torch/csrc/distributed/c10d/gloo/ProcessGroupGlooCuda.cpp
+torch/csrc/distributed/rpc/tensorpipe_cuda.cpp
+third_party/gloo/gloo/cuda_private.cu
