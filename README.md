@@ -1,22 +1,34 @@
-# torch for Macs with an NVIDIA card
+# PyTorch for Macs with an NVIDIA card
 
-Builds of PyTorch for Apple silicon Macs with an NVIDIA eGPU: CUDA runs here, through
-[Jacket](https://getjacket.app). Also torchvision, for each of our torch releases (its own operations for CUDA next
-to the Mac's: `vision.sh`, releases `vision-v<version>-py<python>`) and bitsandbytes with its CUDA library (`bnb.sh`,
-releases `bitsandbytes-v<version>`) and Triton, which `torch.compile` and Unsloth write GPU code with (`triton.sh`,
-releases `triton-v<version>-py<python>`); torchaudio later.
+PyTorch with CUDA for Apple silicon Macs. It runs on an NVIDIA eGPU through [Jacket](https://getjacket.app).
 
 ## Install
 
-Add our index to your project; everything else is the usual PyTorch:
+You need Jacket, with its CUDA libraries installed, and an RTX 30, 40 or 50 card.
+
+```bash
+pip install torch==2.15.0 --extra-index-url https://sebula.github.io/jacket-pip/simple/
+```
+
+Then use it as anywhere else:
+
+```python
+import torch
+print(torch.cuda.get_device_name())
+```
+
+Every version we have is on the [Releases](https://github.com/sebula/jacket-torch/releases) page, with the Python versions it is for.
+
+**In `requirements.txt`**
 
 ```text
 --extra-index-url https://sebula.github.io/jacket-pip/simple/
 torch==2.15.0
 ```
 
-On a Mac pip picks our build (`2.15.0+cu135`, named the way PyTorch names its CUDA builds); on Linux and Windows
-our index has nothing for you, so you get the official one from PyPI. With uv:
+The same file works on Linux and Windows, where pip takes the official PyTorch.
+
+**With uv**
 
 ```toml
 [tool.uv.sources]
@@ -28,44 +40,25 @@ url = "https://sebula.github.io/jacket-pip/simple/"
 explicit = true
 ```
 
-Needs Jacket with its CUDA libraries installed.
+## Also here
 
-torchvision the same way (`torchvision==0.29.2` gives `0.29.2+cu135`). From 0.29 one build works with every later
-torch (torch's stable ABI); before that each works with its one torch version, as PyTorch's own.
+torchvision, bitsandbytes and Triton (for `torch.compile`), installed the same way.
 
-## The card and the Mac's own GPU
+## The NVIDIA card and the Mac's GPU
 
-Both work in one build. With the card connected, `torch.backends.mps.is_available()` answers False, so programs that
-ask for the Mac's GPU before CUDA use the card. The `"mps"` device itself still works. `JACKET_MPS=1` brings PyTorch's
-own answer back; set it before the program starts, as PyTorch remembers the first answer.
-## What's in a build
+One install has both: `"cuda"` is the NVIDIA card, `"mps"` the Mac's GPU. While the card is connected, `torch.backends.mps.is_available()` says `False`,
+so that programs which look for the Mac's GPU first use the card. The `"mps"` device still works; set `JACKET_MPS=1` before the program starts to get
+PyTorch's own answer.
 
-PyTorch's own source at the release tag, built with the [Jacket SDK](https://github.com/sebula/jacket-sdk)'s nvcc,
-plus small patches where clang or macOS differ (`patches/<version>/`):
+Distributed training (`torch.distributed`) isn't included.
 
-- `pytorch.patch`: macOS loads PyTorch's NVRTC helper library (not Linux's `libcuda.so.1`); one `__shared__`
-  variable written as raw storage (clang rejects a `__shared__` variable whose type has a constructor).
-- `cutlass.patch`: two locals `size_t` instead of `uint64_t` (on macOS they are different types).
+## Contributing
 
-Built as PyTorch's own CUDA 13 wheels are (cuDNN 9.26, cuSPARSELt 0.8.1, the profiler), less what needs several
-cards or Linux servers: NCCL and distributed training, NVSHMEM, GPUDirect Storage.
-
-What runs on the card: training, fp64/fp32/fp16/bf16/int8/fp8/NVFP4/int4 matrix
-multiply, flash and memory-efficient attention forward and backward, convolution, batch norm and LSTM (cuDNN),
-2:4 sparse matrix multiply (cuSPARSELt), the profiler with GPU kernel times, cuFFT, cuSOLVER, cuSPARSE, cuRAND.
-
-## Build
-
-```bash
-JACKET_SDK=~/src/sdk PYTHON=python3.13 ./build.sh 2.15.0
-```
-
-`build.sh` downloads NVIDIA's CUDA toolkit wheels from PyPI (`toolkit.txt`) and PyTorch's source, applies the
-patches and builds a wheel into `work/dist`. A full build takes hours.
+How the packages are built: [BUILDING.md](BUILDING.md).
 
 ## Licence
 
-Our scripts and patches: MIT. PyTorch: BSD-3-Clause (its own licence, in every wheel). NVIDIA's libraries are not
-part of this repository or its builds; they come from NVIDIA under NVIDIA's licence.
+Our scripts and patches are MIT. PyTorch is BSD-3-Clause (its licence is in every package). NVIDIA's libraries aren't part of this repository or its
+packages; they come from NVIDIA, under NVIDIA's licence.
 
-PyTorch is a trademark of the Linux Foundation. These builds are not made or endorsed by the PyTorch project.
+PyTorch is a trademark of the Linux Foundation. These builds are not made or endorsed by the PyTorch project or NVIDIA.
