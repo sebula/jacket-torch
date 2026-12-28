@@ -3,3 +3,4 @@
 2.14.1 3.13   # rebuilt with patches/both_gpus.py, split by generation, build machine paths out (clean_paths.sh)
 2.16.0 3.13 50734482686   # its long jobs went through in versions run 50734482686, its last one failed cloning (network); only that job again, with the clone retried
 2.14.1 3.13 trial   # torch.distributed (gloo and RPC, with the card): tried on a card before any release
+2.14.1 3.13 trial   # again with the RPC fix (tensorpipe_cuda.py): the first trial passed on the card, but RPC failed without one
