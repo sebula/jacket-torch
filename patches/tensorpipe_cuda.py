@@ -3,6 +3,8 @@
 CUDA channels then count as not there: tensors on the card could not be sent. Here it calls the functions it names,
 which the SDK forwards like any other (its README: link the library instead), and names the driver's library in its
 CMakeLists.txt, so that whatever links TensorPipe gets them. The same file in every version so far.
+With no card to use (Jacket closed or not installed, no eGPU) cuInit fails, with other errors than "no device": RPC then
+goes on without the card, as on Linux without a driver, not with an exception.
 Its channel between processes (cuda_ipc) asks NVML as well and stays off; cuda_basic, through memory, takes its place.
 usage: tensorpipe_cuda.py <pytorch source>"""
 import pathlib, re, sys
@@ -23,4 +25,7 @@ if "Jacket:" not in s:
     s, n = re.subn(r"    void\* ptr; +\\\n    std::tie\(error, ptr\) = lib\.dlhandle_\.loadSymbol\(#function_name\); \\\n",
                    "    void* ptr = reinterpret_cast<void*>(&::function_name);           \\\\\n", s)
     assert n == 1, "cuda_lib.h changed: look at it again"
+    old = "    if (result == CUDA_ERROR_NO_DEVICE) {\n"
+    assert s.count(old) == 1, "cuda_lib.h changed: look at it again"
+    s = s.replace(old, "    if (result != CUDA_SUCCESS) {  // Jacket: any reason, see tensorpipe_cuda.py\n")
     p.write_text(s); print("tensorpipe_cuda: fixed", p.name)
