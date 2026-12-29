@@ -50,7 +50,9 @@ One install has both: `"cuda"` is the NVIDIA card, `"mps"` the Mac's GPU. While 
 so that programs which look for the Mac's GPU first use the card. The `"mps"` device still works; set `JACKET_MPS=1` before the program starts to get
 PyTorch's own answer.
 
-Distributed training (`torch.distributed`) isn't included.
+## Distributed training
+
+`torch.distributed` is in 2.14.1 for Python 3.13; the other versions don't have it yet. It uses the `gloo` backend: where a script says `nccl`, use `gloo`.
 
 ## Contributing
 

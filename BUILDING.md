@@ -14,7 +14,7 @@ plus small patches where clang or macOS differ (`patches/<version>/`):
 - `cutlass.patch`: two locals `size_t` instead of `uint64_t` (on macOS they are different types).
 
 Built as PyTorch's own CUDA 13 wheels are (cuDNN 9.26, cuSPARSELt 0.8.1, the profiler), less what needs several
-cards or Linux servers: NCCL and distributed training, NVSHMEM, GPUDirect Storage.
+cards or Linux servers: NCCL, NVSHMEM, GPUDirect Storage. `torch.distributed` is built with gloo and RPC (TensorPipe).
 
 What runs on the card: training, fp64/fp32/fp16/bf16/int8/fp8/NVFP4/int4 matrix
 multiply, flash and memory-efficient attention forward and backward, convolution, batch norm and LSTM (cuDNN),
