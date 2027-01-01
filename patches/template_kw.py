@@ -10,6 +10,9 @@
 # CUTLASS, every version so far, in code compiled for generation 10.0 only:
 # - sm100_gemm_array_tma_warpspecialized.hpp: member templates called without "template", twice; the same calls
 #   elsewhere in the file have it (2.16.0's GroupMM.cu, run 50885066792).
+# TensorPipe's CUDA half, which every version brings with the same header (libnop's variant.h: "template" before a name
+# without arguments): PyTorch turns clang's error off for its plain half only; for the CUDA half since 2.14, and here
+# the same way for 2.12 and 2.13 (2.12.1, run 52801541734).
 import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 mea = root / "aten/src/ATen/native/transformers/cuda/mem_eff_attention"
@@ -30,3 +33,6 @@ fix(root / "third_party/flash-attention/csrc/flash_attn/src/flash_bwd_kernel.h",
 sm100 = root / "third_party/cutlass/include/cutlass/gemm/kernel/sm100_gemm_array_tma_warpspecialized.hpp"
 for f in ("load_init", "tensormaps_init"):
     fix(sm100, f"= collective_mainloop.{f}<", f"= collective_mainloop.template {f}<", 1)
+off = "target_compile_options_if_supported(%s -Wno-missing-template-arg-list-after-template-kw)\n"
+plain, cuda = "    " + off % "tensorpipe", off % "tensorpipe_cuda"
+fix(root / "cmake/Dependencies.cmake", plain, f"{plain}    if(USE_CUDA)\n      {cuda}    endif()\n", 1, done=cuda)

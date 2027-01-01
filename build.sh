@@ -157,6 +157,11 @@ if [ -n "${JACKET_CHECK:-}${JACKET_PTX_ONLY:-}" ]; then
     o=$(grep -F "/$f.o" "$W/targets" | grep -E "(/__/|/)$f\.o\$" | head -1 || true)
     # c10's files: c10/cuda/CMakeFiles/c10_cuda.dir/<file>
     [ -n "$o" ] || o=$(grep -E "^$(dirname "$f")/CMakeFiles/[^/]+\.dir/$(basename "$f")\.o\$" "$W/targets" | head -1 || true)
+    # a library's, in a folder below its CMakeLists.txt: <library>/CMakeFiles/<target>.dir/<folders>/<file>
+    d=$(dirname "$f")
+    while [ -z "$o" ] && [ "$d" != . ]; do
+      o=$(grep -E "^$d/CMakeFiles/[^/]+\.dir/${f#"$d/"}\.o\$" "$W/targets" | head -1 || true); d=$(dirname "$d")
+    done
     if [ -n "$o" ]; then echo "check: $f"; objs+=("$o"); else echo "check: $f not in this build, skipped"; fi
   done
   [ ${#objs[@]} -gt 0 ] || { echo "no check file is in this build"; exit 1; }

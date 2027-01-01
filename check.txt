@@ -33,3 +33,5 @@ torch/csrc/distributed/c10d/cuda/AsyncMM.cu
 torch/csrc/distributed/c10d/gloo/ProcessGroupGlooCuda.cpp
 torch/csrc/distributed/rpc/tensorpipe_cuda.cpp
 third_party/gloo/gloo/cuda_private.cu
+# TensorPipe's CUDA half (2.12.1's last job stopped at it, run 52801541734)
+third_party/tensorpipe/tensorpipe/channel/cuda_xth/channel_impl.cc
