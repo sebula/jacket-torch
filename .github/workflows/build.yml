@@ -255,7 +255,7 @@ jobs:
           tag="v$V-py${PY/./}"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "torch $V (Python $PY)" \
-              --notes "PyTorch $V built for Apple silicon Macs with an NVIDIA card (GPU generations: $ARCHS). Install through the index: https://sebula.github.io/jacket-pip/simple/"
+              --notes "PyTorch $V for Apple silicon Macs with an NVIDIA RTX 30, 40 or 50 GPU, for Python $PY. Needs [Jacket](https://getjacket.app)."$'\n\n```bash\n'"pip install torch==$V --extra-index-url https://sebula.github.io/jacket-pip/simple/"$'\n```'
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
           # its torchvision now, not at the next hourly run (a release made with this token starts no workflow itself)
           gh workflow run vision.yml -R "$GITHUB_REPOSITORY" || echo "vision.yml not started; its schedule will"

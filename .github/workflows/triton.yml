@@ -53,7 +53,7 @@ jobs:
         run: |
           T="triton-v${{ matrix.b.v }}-py$(tr -d . <<< '${{ matrix.b.p }}')"
           gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --target "$GITHUB_SHA" --latest=false --title "Triton ${{ matrix.b.v }} for the Mac (Python ${{ matrix.b.p }})" \
-            --notes "Triton ${{ matrix.b.v }} built for Apple silicon Macs with an NVIDIA card. Needs Jacket with its CUDA libraries installed. Triton is MIT-licensed; nothing of NVIDIA's is in the wheel."
+            --notes "Triton ${{ matrix.b.v }} for Apple silicon Macs with an NVIDIA RTX 30, 40 or 50 GPU, for Python ${{ matrix.b.p }}. Write your own GPU kernels in Python. Needs [Jacket](https://getjacket.app)."$'\n\n```bash\n'"pip install triton==${{ matrix.b.v }} --extra-index-url https://sebula.github.io/jacket-pip/simple/"$'\n```'
           gh release upload "$T" "$RUNNER_TEMP"/work/out/*.whl --clobber
 
   again:

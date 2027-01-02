@@ -110,5 +110,5 @@ jobs:
           tag="vision-v$VV-py${PY/./}"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "torchvision $VV (Python $PY)" --latest=false \
-              --notes "torchvision $VV built for Apple silicon Macs with an NVIDIA card (its operations for CUDA, MPS and CPU; GPU generations: $ARCHS), against our torch $TV. Install through the index: https://sebula.github.io/jacket-pip/simple/"
+              --notes "torchvision $VV for Apple silicon Macs with an NVIDIA RTX 30, 40 or 50 GPU, for Python $PY and PyTorch $TV. Needs [Jacket](https://getjacket.app)."$'\n\n```bash\n'"pip install torch==$TV torchvision==$VV --extra-index-url https://sebula.github.io/jacket-pip/simple/"$'\n```'
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber

@@ -129,7 +129,7 @@ jobs:
           tag="bitsandbytes-v$V"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$tag" -R "$GITHUB_REPOSITORY" --title "bitsandbytes $V" --latest=false \
-              --notes "bitsandbytes $V for Apple silicon Macs with an NVIDIA card: its own Mac wheel with its CUDA library added (built from its source). Install through the index: https://sebula.github.io/jacket-pip/simple/"
+              --notes "bitsandbytes $V for Apple silicon Macs with an NVIDIA RTX 30, 40 or 50 GPU. Needs [Jacket](https://getjacket.app)."$'\n\n```bash\n'"pip install bitsandbytes==$V --extra-index-url https://sebula.github.io/jacket-pip/simple/"$'\n```'
           gh release upload "$tag" dist/*.whl -R "$GITHUB_REPOSITORY" --clobber
 
   again:
