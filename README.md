@@ -52,7 +52,7 @@ PyTorch's own answer.
 
 ## Distributed training
 
-`torch.distributed` is in 2.14.1 for Python 3.13; the other versions don't have it yet. It uses the `gloo` backend: where a script says `nccl`, use `gloo`.
+`torch.distributed` is in every version, 2.12.1 to 2.16.0. It uses the `gloo` backend: where a script says `nccl`, use `gloo`.
 
 ## Contributing
 
